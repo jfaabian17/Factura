@@ -393,8 +393,8 @@ function recalcularCotizacion() {
   const panelRes = document.getElementById('panel-resultado');
   const contSecciones = document.getElementById('resultado-secciones');
   const boxManoObra = document.getElementById('box-mano-obra');
-  const btnExcel = document.getElementById('btn-exportar-excel');
-  const btnAgregar = document.getElementById('btn-agregar-factura');
+  const btnsExcel = document.querySelectorAll('.btn-accion-excel');
+  const btnsAgregar = document.querySelectorAll('.btn-accion-agregar');
 
   if (!ventanaSeleccionada) {
     ultimaCotizacion = null;
@@ -419,8 +419,8 @@ function recalcularCotizacion() {
     document.getElementById('subtitulo-resultado').textContent = res.error;
     contSecciones.innerHTML = '';
     boxManoObra.classList.add('hidden');
-    btnExcel.classList.add('hidden');
-    btnAgregar.classList.add('hidden');
+    btnsExcel.forEach(b => b.classList.add('hidden'));
+    btnsAgregar.forEach(b => b.classList.add('hidden'));
     panelRes.classList.remove('hidden');
     return;
   }
@@ -501,8 +501,8 @@ function recalcularCotizacion() {
   };
 
   boxManoObra.classList.remove('hidden');
-  btnExcel.classList.remove('hidden');
-  btnAgregar.classList.remove('hidden');
+  btnsExcel.forEach(b => b.classList.remove('hidden'));
+  btnsAgregar.forEach(b => b.classList.remove('hidden'));
   panelRes.classList.remove('hidden');
 }
 
@@ -556,7 +556,9 @@ function exportarCotizacionExcel() {
   XLSX.writeFile(libro, `costos_${nombreLimpio}_${ancho}x${alto}.xlsx`);
 }
 
-document.getElementById('btn-exportar-excel').addEventListener('click', exportarCotizacionExcel);
+document.querySelectorAll('.btn-accion-excel').forEach(btn => {
+  btn.addEventListener('click', exportarCotizacionExcel);
+});
 
 // ==========================================
 // FACTURA MULTI-CÁLCULO + MODAL EMITIR
@@ -782,7 +784,9 @@ function enviarFacturaWhatsApp(datosCliente, lista) {
   window.open(url, '_blank');
 }
 
-document.getElementById('btn-agregar-factura').addEventListener('click', agregarAFactura);
+document.querySelectorAll('.btn-accion-agregar').forEach(btn => {
+  btn.addEventListener('click', agregarAFactura);
+});
 
 document.getElementById('btn-vaciar-factura').addEventListener('click', () => {
   itemsFactura = [];
