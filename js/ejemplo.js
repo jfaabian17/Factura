@@ -8,6 +8,9 @@ const FUNCIONES_MATH = new Set(['round', 'ceil', 'floor', 'abs', 'sqrt', 'min', 
 let elementosCache = [];
 let plantillasCache = [];
 let ventanaSeleccionada = null;
+let ultimaCotizacion = null;
+let itemsFactura = [];
+let facturaUid = 1;
 
 // --- Utilidades ---
 function toast(msg) {
@@ -26,6 +29,14 @@ function moneyDec(val) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   });
+}
+
+function hoyISO() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function normalizarCodigo(texto) {
@@ -338,6 +349,7 @@ async function cargarTodo() {
   renderListaVentanasAdmin();
   actualizarPreviewFormula();
   recalcularCotizacion();
+  renderListaFactura();
 }
 
 // ==========================================
@@ -376,8 +388,11 @@ function renderGridVentanas() {
 function recalcularCotizacion() {
   const panelRes = document.getElementById('panel-resultado');
   const contSecciones = document.getElementById('resultado-secciones');
+  const btnExcel = document.getElementById('btn-exportar-excel');
+  const btnAgregar = document.getElementById('btn-agregar-factura');
 
   if (!ventanaSeleccionada) {
+    ultimaCotizacion = null;
     panelRes.classList.add('hidden');
     return;
   }
@@ -386,6 +401,7 @@ function recalcularCotizacion() {
   const alto = Number(document.getElementById('in-alto').value);
 
   if (!ancho && !alto) {
+    ultimaCotizacion = null;
     panelRes.classList.add('hidden');
     return;
   }
@@ -393,9 +409,12 @@ function recalcularCotizacion() {
   const res = calcularDesdeTexto(ventanaSeleccionada.formula_texto, ancho, alto);
 
   if (res.error) {
+    ultimaCotizacion = null;
     document.getElementById('resultado-total').textContent = 'Error';
     document.getElementById('subtitulo-resultado').textContent = res.error;
     contSecciones.innerHTML = '';
+    btnExcel.classList.add('hidden');
+    btnAgregar.classList.add('hidden');
     panelRes.classList.remove('hidden');
     return;
   }
@@ -458,11 +477,433 @@ function recalcularCotizacion() {
     : '';
 
   contSecciones.innerHTML = htmlSecciones + htmlTotalGeneral;
+
+  ultimaCotizacion = {
+    ventana: ventanaSeleccionada.nombre,
+    ancho: ancho || 0,
+    alto: alto || 0,
+    secciones: res.secciones,
+    total: res.total
+  };
+
+  btnExcel.classList.remove('hidden');
+  btnAgregar.classList.remove('hidden');
   panelRes.classList.remove('hidden');
 }
 
 document.getElementById('in-ancho').addEventListener('input', recalcularCotizacion);
 document.getElementById('in-alto').addEventListener('input', recalcularCotizacion);
+
+// Exportar una sola cotización rápida a Excel
+function exportarCotizacionExcel() {
+  if (!ultimaCotizacion) return toast('Primero calcula una cotización');
+  if (typeof XLSX === 'undefined') return toast('No se cargó la librería de Excel');
+
+  const { ventana, ancho, alto, secciones, total } = ultimaCotizacion;
+  const fecha = hoyISO();
+
+  const filas = [
+    ['Cotización', ventana],
+    ['Medidas (cm)', `${ancho} × ${alto}`],
+    ['Fecha', fecha],
+    []
+  ];
+
+  const tieneSeccionesNombradas = secciones.some(s => s.nombre);
+
+  for (const sec of secciones) {
+    if (sec.nombre) filas.push([`Desglose ${sec.nombre}`]);
+    filas.push(['Material', 'cm usados', 'Unidades', 'Valor']);
+
+    for (const it of sec.items) {
+      filas.push([
+        it.nombre,
+        it.esPorCm ? Number(it.cm.toFixed(2)) : '',
+        Number(it.und.toFixed(2)),
+        Math.round(it.subtotal)
+      ]);
+    }
+
+    filas.push([sec.nombre ? `Total ${sec.nombre}` : 'TOTAL', '', '', Math.round(sec.total)]);
+    filas.push([]);
+  }
+
+  if (tieneSeccionesNombradas) {
+    filas.push(['TOTAL GENERAL', '', '', Math.round(total)]);
+  }
+
+  const hoja = XLSX.utils.aoa_to_sheet(filas);
+  hoja['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 12 }, { wch: 16 }];
+
+  const libro = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(libro, hoja, 'Cotizacion');
+
+  const nombreLimpio = normalizarCodigo(ventana) || 'ventana';
+  XLSX.writeFile(libro, `cotizacion_${nombreLimpio}_${ancho}x${alto}.xlsx`);
+}
+
+document.getElementById('btn-exportar-excel').addEventListener('click', exportarCotizacionExcel);
+
+// ==========================================
+// FACTURA MULTI-CÁLCULO + MODAL EMITIR
+// ==========================================
+function clonarCotizacion(cot) {
+  return {
+    uid: facturaUid++,
+    ventana: cot.ventana,
+    ancho: cot.ancho,
+    alto: cot.alto,
+    total: cot.total,
+    secciones: cot.secciones.map(s => ({
+      nombre: s.nombre,
+      total: s.total,
+      items: s.items.map(it => ({ ...it }))
+    }))
+  };
+}
+
+function agregarAFactura() {
+  if (!ultimaCotizacion) return toast('Primero calcula una ventana válida');
+  itemsFactura.push(clonarCotizacion(ultimaCotizacion));
+  renderListaFactura();
+  toast(`Agregado a la factura (${itemsFactura.length})`);
+}
+
+function renderListaFactura() {
+  const ul = document.getElementById('lista-factura-items');
+  const contador = document.getElementById('factura-contador');
+  const totalEl = document.getElementById('factura-total-acumulado');
+  const btnVaciar = document.getElementById('btn-vaciar-factura');
+
+  contador.textContent = itemsFactura.length;
+
+  if (!itemsFactura.length) {
+    ul.innerHTML = '<li class="hint">Aún no has agregado cálculos a la factura.</li>';
+    totalEl.textContent = '$0';
+    btnVaciar.classList.add('hidden');
+    return;
+  }
+
+  const granTotal = itemsFactura.reduce((acc, item) => acc + item.total, 0);
+  totalEl.textContent = money(granTotal);
+  btnVaciar.classList.remove('hidden');
+
+  ul.innerHTML = itemsFactura
+    .map(
+      (item, idx) => `
+      <li>
+        <div>
+          <strong>#${idx + 1} · ${escapeHtml(item.ventana)}</strong>
+          <div class="hint">${item.ancho} cm × ${item.alto} cm</div>
+        </div>
+        <div class="factura-item-derecha">
+          <strong>${money(item.total)}</strong>
+          <button type="button" class="btn-danger" data-quitar-fac="${item.uid}" title="Quitar">✕</button>
+        </div>
+      </li>`
+    )
+    .join('');
+
+  ul.querySelectorAll('[data-quitar-fac]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const uid = Number(btn.dataset.quitarFac);
+      itemsFactura = itemsFactura.filter(x => x.uid !== uid);
+      renderListaFactura();
+    });
+  });
+}
+
+function obtenerItemsParaEmitir() {
+  if (itemsFactura.length > 0) return itemsFactura;
+  if (ultimaCotizacion) return [clonarCotizacion(ultimaCotizacion)];
+  return [];
+}
+
+function abrirModalFactura() {
+  const lista = obtenerItemsParaEmitir();
+  if (!lista.length) {
+    return toast('Calcula o agrega al menos una ventana antes de emitir la factura.');
+  }
+
+  const total = lista.reduce((acc, it) => acc + it.total, 0);
+  const textoCant = lista.length === 1 ? '1 cálculo' : `${lista.length} cálculos`;
+
+  document.getElementById('modal-factura-resumen').textContent =
+    `Se incluirán ${textoCant} · Total: ${money(total)}`;
+  document.getElementById('fac-fecha').value = hoyISO();
+  document.getElementById('modal-factura').classList.remove('hidden');
+  document.getElementById('fac-nombre').focus();
+}
+
+function cerrarModalFactura() {
+  document.getElementById('modal-factura').classList.add('hidden');
+}
+
+function leerDatosClienteModal() {
+  const form = document.getElementById('form-emitir-factura');
+  if (!form.reportValidity()) return null;
+
+  const nombre = document.getElementById('fac-nombre').value.trim();
+  const cc = document.getElementById('fac-cc').value.trim();
+  const fecha = document.getElementById('fac-fecha').value || hoyISO();
+
+  if (!nombre || !cc) {
+    toast('Completa el nombre y la C.C.');
+    return null;
+  }
+
+  return { nombre, cc, fecha };
+}
+
+function exportarFacturaExcel(datosCliente, lista) {
+  if (typeof XLSX === 'undefined') return toast('No se cargó la librería de Excel');
+
+  const granTotal = lista.reduce((acc, item) => acc + item.total, 0);
+  const filas = [
+    ['FACTURA'],
+    ['Cliente', datosCliente.nombre],
+    ['C.C. / NIT', datosCliente.cc],
+    ['Fecha', datosCliente.fecha],
+    [],
+    ['RESUMEN DE CÁLCULOS'],
+    ['#', 'Ventana / Cálculo', 'Medidas (cm)', 'Subtotal']
+  ];
+
+  lista.forEach((item, idx) => {
+    filas.push([idx + 1, item.ventana, `${item.ancho} × ${item.alto}`, Math.round(item.total)]);
+  });
+
+  filas.push(['', '', 'TOTAL FACTURA', Math.round(granTotal)]);
+  filas.push([]);
+  filas.push(['DESGLOSE DE MATERIALES']);
+  filas.push([]);
+
+  lista.forEach((item, idx) => {
+    filas.push([`#${idx + 1} · ${item.ventana} (${item.ancho} × ${item.alto} cm)`]);
+    const tieneSecciones = item.secciones.some(s => s.nombre);
+
+    for (const sec of item.secciones) {
+      if (sec.nombre) filas.push([`Desglose ${sec.nombre}`]);
+      filas.push(['Material', 'cm usados', 'Unidades', 'Valor']);
+
+      for (const mat of sec.items) {
+        filas.push([
+          mat.nombre,
+          mat.esPorCm ? Number(mat.cm.toFixed(2)) : '',
+          Number(mat.und.toFixed(2)),
+          Math.round(mat.subtotal)
+        ]);
+      }
+
+      filas.push([
+        sec.nombre ? `Total ${sec.nombre}` : `Subtotal #${idx + 1}`,
+        '',
+        '',
+        Math.round(sec.total)
+      ]);
+    }
+
+    if (tieneSecciones) {
+      filas.push([`Subtotal #${idx + 1} (${item.ventana})`, '', '', Math.round(item.total)]);
+    }
+    filas.push([]);
+  });
+
+  filas.push(['TOTAL FACTURA', '', '', Math.round(granTotal)]);
+
+  const hoja = XLSX.utils.aoa_to_sheet(filas);
+  hoja['!cols'] = [{ wch: 30 }, { wch: 16 }, { wch: 16 }, { wch: 16 }];
+
+  const libro = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(libro, hoja, 'Factura');
+
+  const clienteLimpio = normalizarCodigo(datosCliente.nombre) || 'cliente';
+  XLSX.writeFile(libro, `factura_${clienteLimpio}_${datosCliente.fecha}.xlsx`);
+  toast('Factura descargada en Excel');
+}
+
+function imprimirFactura(datosCliente, lista) {
+  const granTotal = lista.reduce((acc, item) => acc + item.total, 0);
+  const cont = document.getElementById('factura-imprimible');
+
+  const resumenFilas = lista
+    .map(
+      (item, idx) => `
+      <tr>
+        <td>#${idx + 1}</td>
+        <td><strong>${escapeHtml(item.ventana)}</strong></td>
+        <td>${item.ancho} × ${item.alto} cm</td>
+        <td><strong>${money(item.total)}</strong></td>
+      </tr>`
+    )
+    .join('');
+
+  const detalleHtml = lista
+    .map((item, idx) => {
+      const seccionesHtml = item.secciones
+        .map(sec => {
+          const filas = sec.items
+            .map(
+              mat => `
+              <tr>
+                <td>${escapeHtml(mat.nombre)}</td>
+                <td>${mat.esPorCm ? `${Number(mat.cm.toFixed(2))} cm` : '—'}</td>
+                <td>${Number(mat.und.toFixed(2))} und</td>
+                <td>${money(mat.subtotal)}</td>
+              </tr>`
+            )
+            .join('');
+
+          return `
+            ${sec.nombre ? `<h4>Desglose ${escapeHtml(sec.nombre)}</h4>` : ''}
+            <table>
+              <thead>
+                <tr>
+                  <th>Material</th>
+                  <th>cm usados</th>
+                  <th>Unidades</th>
+                  <th>Valor</th>
+                </tr>
+              </thead>
+              <tbody>${filas}</tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="3"><strong>${sec.nombre ? `Total ${escapeHtml(sec.nombre)}` : `Subtotal #${idx + 1}`}</strong></td>
+                  <td><strong>${money(sec.total)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>`;
+        })
+        .join('');
+
+      return `
+        <div class="print-bloque">
+          <h3>#${idx + 1} · ${escapeHtml(item.ventana)} (${item.ancho} × ${item.alto} cm) — ${money(item.total)}</h3>
+          ${seccionesHtml}
+        </div>`;
+    })
+    .join('');
+
+  cont.innerHTML = `
+    <div class="print-header">
+      <div>
+        <h1>FACTURA</h1>
+        <div class="print-meta">
+          <p><strong>Cliente:</strong> ${escapeHtml(datosCliente.nombre)}</p>
+          <p><strong>C.C. / NIT:</strong> ${escapeHtml(datosCliente.cc)}</p>
+        </div>
+      </div>
+      <div class="print-meta" style="text-align: right;">
+        <p><strong>Fecha:</strong> ${escapeHtml(datosCliente.fecha)}</p>
+        <p><strong>Ítems:</strong> ${lista.length}</p>
+      </div>
+    </div>
+
+    <div class="print-bloque">
+      <h3>Resumen</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Cálculo</th>
+            <th>Medidas</th>
+            <th>Subtotal</th>
+          </tr>
+        </thead>
+        <tbody>${resumenFilas}</tbody>
+      </table>
+    </div>
+
+    ${detalleHtml}
+
+    <div class="print-total-final">
+      <span>TOTAL FACTURA</span>
+      <span>${money(granTotal)}</span>
+    </div>
+  `;
+
+  window.print();
+}
+
+document.getElementById('btn-agregar-factura').addEventListener('click', agregarAFactura);
+
+document.getElementById('btn-vaciar-factura').addEventListener('click', () => {
+  itemsFactura = [];
+  renderListaFactura();
+  toast('Lista de factura vaciada');
+});
+
+document.getElementById('btn-emitir-factura').addEventListener('click', abrirModalFactura);
+document.getElementById('btn-cerrar-modal').addEventListener('click', cerrarModalFactura);
+document.getElementById('btn-cancelar-modal').addEventListener('click', cerrarModalFactura);
+
+document.getElementById('modal-factura').addEventListener('click', e => {
+  if (e.target.id === 'modal-factura') cerrarModalFactura();
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') cerrarModalFactura();
+});
+
+document.getElementById('form-emitir-factura').addEventListener('submit', e => {
+  e.preventDefault();
+  const datos = leerDatosClienteModal();
+  if (!datos) return;
+  const lista = obtenerItemsParaEmitir();
+  if (!lista.length) return toast('No hay cálculos para facturar');
+
+  exportarFacturaExcel(datos, lista);
+  cerrarModalFactura();
+});
+
+document.getElementById('btn-imprimir-factura').addEventListener('click', () => {
+  const datos = leerDatosClienteModal();
+  if (!datos) return;
+  const lista = obtenerItemsParaEmitir();
+  if (!lista.length) return toast('No hay cálculos para facturar');
+
+  cerrarModalFactura();
+  imprimirFactura(datos, lista);
+});
+
+function enviarFacturaWhatsApp(datosCliente, lista) {
+  const granTotal = lista.reduce((acc, item) => acc + item.total, 0);
+  const telLimpio = (document.getElementById('fac-telefono')?.value || '').replace(/\D/g, '');
+  const numero = telLimpio.length === 10 ? `57${telLimpio}` : telLimpio;
+
+  const lineas = [
+    '*FACTURA*',
+    `*Cliente:* ${datosCliente.nombre}`,
+    `*C.C. / NIT:* ${datosCliente.cc}`,
+    `*Fecha:* ${datosCliente.fecha}`,
+    '',
+    '*Detalle:*'
+  ];
+
+  lista.forEach((item, idx) => {
+    lineas.push(`${idx + 1}. *${item.ventana}* (${item.ancho} × ${item.alto} cm) — ${money(item.total)}`);
+  });
+
+  lineas.push('');
+  lineas.push(`*TOTAL: ${money(granTotal)}*`);
+
+  const texto = encodeURIComponent(lineas.join('\n'));
+  const url = numero
+    ? `https://wa.me/${numero}?text=${texto}`
+    : `https://wa.me/?text=${texto}`;
+
+  window.open(url, '_blank');
+}
+
+document.getElementById('btn-whatsapp-factura').addEventListener('click', () => {
+  const datos = leerDatosClienteModal();
+  if (!datos) return;
+  const lista = obtenerItemsParaEmitir();
+  if (!lista.length) return toast('No hay cálculos para facturar');
+
+  enviarFacturaWhatsApp(datos, lista);
+  cerrarModalFactura();
+});
 
 // ==========================================
 // VISTA RÁPIDA: PRECIOS ($)

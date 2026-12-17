@@ -4,8 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cotizador de Ventanas</title>
-  <link rel="stylesheet" href="css/ejemplo.css?v=4" />
+  <link rel="stylesheet" href="css/ejemplo.css?v=6" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -47,13 +48,40 @@
             <h2>Resultado</h2>
             <p id="subtitulo-resultado" class="hint"></p>
           </div>
-          <div class="total-box">
-            <span class="total-label">TOTAL</span>
-            <span id="resultado-total" class="total-badge">$0</span>
+          <div class="resultado-acciones">
+            <button type="button" id="btn-agregar-factura" class="btn-primary">+ Agregar a la factura</button>
+            <button type="button" id="btn-exportar-excel" class="btn-excel">Exportar a Excel</button>
+            <div class="total-box">
+              <span class="total-label">TOTAL</span>
+              <span id="resultado-total" class="total-badge">$0</span>
+            </div>
           </div>
         </div>
 
         <div id="resultado-secciones"></div>
+      </div>
+
+      <!-- PANEL FACTURA (ACUMULADO DE CÁLCULOS + BOTÓN FINAL) -->
+      <div id="panel-factura" class="card">
+        <div class="section-head">
+          <div>
+            <h2>Factura (<span id="factura-contador">0</span>)</h2>
+            <p class="hint">Agrega varios cálculos distintos o la misma ventana con diferentes medidas.</p>
+          </div>
+          <button type="button" id="btn-vaciar-factura" class="btn-danger hidden">Vaciar lista</button>
+        </div>
+
+        <ul id="lista-factura-items" class="list">
+          <li class="hint">Aún no has agregado cálculos a la factura.</li>
+        </ul>
+
+        <div class="factura-footer">
+          <div class="factura-total-wrap">
+            <span class="hint">Total acumulado</span>
+            <strong id="factura-total-acumulado" class="factura-total-valor">$0</strong>
+          </div>
+          <button type="button" id="btn-emitir-factura" class="btn-emitir">Emitir factura</button>
+        </div>
       </div>
     </section>
 
@@ -192,7 +220,48 @@
     </section>
   </main>
 
+  <!-- MODAL: EMITIR FACTURA -->
+  <div id="modal-factura" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-factura-titulo">
+    <div class="modal-card">
+      <div class="section-head">
+        <h2 id="modal-factura-titulo">Emitir factura</h2>
+        <button type="button" id="btn-cerrar-modal" class="btn-danger" aria-label="Cerrar">✕</button>
+      </div>
+
+      <p id="modal-factura-resumen" class="hint" style="margin-bottom: 1rem;"></p>
+
+      <form id="form-emitir-factura">
+        <div class="field">
+          <label for="fac-nombre">Nombre del cliente</label>
+          <input id="fac-nombre" type="text" placeholder="Ej: Juan Pérez" required />
+        </div>
+        <div class="field">
+          <label for="fac-cc">C.C. / NIT</label>
+          <input id="fac-cc" type="text" placeholder="Ej: 1088123456" required />
+        </div>
+        <div class="field">
+          <label for="fac-telefono">WhatsApp (opcional)</label>
+          <input id="fac-telefono" type="tel" placeholder="Ej: 3001234567" />
+        </div>
+        <div class="field">
+          <label for="fac-fecha">Fecha</label>
+          <input id="fac-fecha" type="date" required />
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" id="btn-cancelar-modal" class="btn-small">Cancelar</button>
+          <button type="button" id="btn-imprimir-factura" class="btn-primary">Imprimir / PDF</button>
+          <button type="submit" class="btn-excel">Descargar Excel</button>
+          <button type="button" id="btn-whatsapp-factura" class="btn-whatsapp">WhatsApp</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CONTENEDOR SOLO PARA IMPRESIÓN / PDF -->
+  <section id="factura-imprimible" class="print-only"></section>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="js/ejemplo.js?v=4"></script>
+  <script src="js/ejemplo.js?v=6"></script>
 </body>
 </html>
