@@ -59,6 +59,16 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
+function getInputsManoObra() {
+  return document.querySelectorAll('.in-mano-obra');
+}
+
+function setManoObraValor(valor) {
+  getInputsManoObra().forEach(inp => {
+    if (inp.value !== valor) inp.value = valor;
+  });
+}
+
 function normalizarExpresion(expr, tieneCodigoX) {
   let s = String(expr || '')
     .trim()
@@ -377,7 +387,7 @@ function renderGridVentanas() {
       const cambioVentana = !ventanaSeleccionada || ventanaSeleccionada.id !== id;
       ventanaSeleccionada = plantillasCache.find(p => p.id === id) || null;
       if (cambioVentana) {
-        document.getElementById('in-mano-obra').value = '';
+        setManoObraValor('');
       }
       renderGridVentanas();
       document.getElementById('titulo-ventana-activa').textContent =
@@ -392,6 +402,7 @@ function renderGridVentanas() {
 function recalcularCotizacion() {
   const panelRes = document.getElementById('panel-resultado');
   const contSecciones = document.getElementById('resultado-secciones');
+  const boxManoObraTop = document.getElementById('box-mano-obra-top');
   const boxManoObra = document.getElementById('box-mano-obra');
   const btnsExcel = document.querySelectorAll('.btn-accion-excel');
   const btnsAgregar = document.querySelectorAll('.btn-accion-agregar');
@@ -418,6 +429,7 @@ function recalcularCotizacion() {
     document.getElementById('resultado-total').textContent = 'Error';
     document.getElementById('subtitulo-resultado').textContent = res.error;
     contSecciones.innerHTML = '';
+    boxManoObraTop.classList.add('hidden');
     boxManoObra.classList.add('hidden');
     btnsExcel.forEach(b => b.classList.add('hidden'));
     btnsAgregar.forEach(b => b.classList.add('hidden'));
@@ -500,6 +512,7 @@ function recalcularCotizacion() {
     total: totalVenta
   };
 
+  boxManoObraTop.classList.remove('hidden');
   boxManoObra.classList.remove('hidden');
   btnsExcel.forEach(b => b.classList.remove('hidden'));
   btnsAgregar.forEach(b => b.classList.remove('hidden'));
@@ -508,7 +521,13 @@ function recalcularCotizacion() {
 
 document.getElementById('in-ancho').addEventListener('input', recalcularCotizacion);
 document.getElementById('in-alto').addEventListener('input', recalcularCotizacion);
-document.getElementById('in-mano-obra').addEventListener('input', recalcularCotizacion);
+
+getInputsManoObra().forEach(inp => {
+  inp.addEventListener('input', e => {
+    setManoObraValor(e.target.value);
+    recalcularCotizacion();
+  });
+});
 
 // Exportar costos internos (para ustedes) de una cotización a Excel
 function exportarCotizacionExcel() {

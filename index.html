@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cotizador de Ventanas</title>
-  <link rel="stylesheet" href="css/ejemplo.css?v=9" />
+  <link rel="stylesheet" href="css/ejemplo.css?v=10" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -58,13 +58,19 @@
           </div>
         </div>
 
+        <!-- MANO DE OBRA ARRIBA (DEBAJO DE LOS BOTONES) -->
+        <div id="box-mano-obra-top" class="mano-obra-row mano-obra-top">
+          <label for="in-mano-obra-top">Mano de obra ($)</label>
+          <input id="in-mano-obra-top" class="in-mano-obra" type="number" step="100" min="0" placeholder="Ej: 12000" />
+        </div>
+
         <div id="resultado-secciones"></div>
 
         <!-- MANO DE OBRA, PRECIO FINAL DE VENTA Y BOTONES AL FINAL -->
         <div id="box-mano-obra" class="mano-obra-box">
           <div class="mano-obra-row">
             <label for="in-mano-obra">Mano de obra ($)</label>
-            <input id="in-mano-obra" type="number" step="100" min="0" placeholder="Ej: 12000" />
+            <input id="in-mano-obra" class="in-mano-obra" type="number" step="100" min="0" placeholder="Ej: 12000" />
           </div>
           <div class="total-venta-bar">
             <span>TOTAL VENTA (precio al cliente)</span>
@@ -278,6 +284,6 @@
   <section id="factura-imprimible" class="print-only"></section>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="js/ejemplo.js?v=9"></script>
+  <script src="js/ejemplo.js?v=10"></script>
 </body>
-</html>
+</html> 
