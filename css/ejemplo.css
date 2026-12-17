@@ -330,6 +330,18 @@ button {
   font-weight: 800;
 }
 
+.precio-rapido-edit {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.precio-rapido-edit input {
+  width: 140px;
+  padding: 0.45rem 0.6rem;
+  font-weight: 600;
+}
+
 .table-wrap {
   overflow-x: auto;
 }

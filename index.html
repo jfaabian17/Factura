@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cotizador de Ventanas</title>
-  <link rel="stylesheet" href="css/ejemplo.css" />
+  <link rel="stylesheet" href="css/ejemplo.css?v=4" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -12,6 +12,7 @@
     <h1>Cotizador</h1>
     <nav class="tabs">
       <button class="tab active" data-view="cotizar">Cotizar</button>
+      <button class="tab" data-view="precios-rapidos" title="Editar precios">$</button>
       <button class="tab" data-view="admin">Administrar</button>
     </nav>
   </header>
@@ -53,6 +54,24 @@
         </div>
 
         <div id="resultado-secciones"></div>
+      </div>
+    </section>
+
+    <!-- VISTA RÁPIDA DE PRECIOS ($) -->
+    <section id="view-precios-rapidos" class="view">
+      <div class="card">
+        <h2>Precios</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Nombre</th>
+                <th>Precio</th>
+              </tr>
+            </thead>
+            <tbody id="tabla-precios-rapidos"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -132,12 +151,8 @@
               <input id="el-nombre" type="text" placeholder="Ej: Palo vertical 414" required />
             </div>
             <div class="field">
-              <label for="el-precio">Precio sin IVA</label>
-              <input id="el-precio" type="number" step="0.01" required />
-            </div>
-            <div class="field">
-              <label for="el-iva">IVA unitario</label>
-              <input id="el-iva" type="number" step="0.01" value="0" required />
+              <label for="el-precio">Precio</label>
+              <input id="el-precio" type="number" step="0.01" min="0" required />
             </div>
             <div class="field">
               <label for="el-modo">Se calcula por:</label>
@@ -164,7 +179,7 @@
                 <tr>
                   <th>Código</th>
                   <th>Nombre</th>
-                  <th>Precio total</th>
+                  <th>Precio</th>
                   <th>Valor base</th>
                   <th>Acciones</th>
                 </tr>
@@ -178,6 +193,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="js/ejemplo.js"></script>
+  <script src="js/ejemplo.js?v=4"></script>
 </body>
 </html>

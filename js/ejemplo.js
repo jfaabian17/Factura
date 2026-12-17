@@ -215,7 +215,6 @@ function calcularDesdeTexto(formulaTexto, ancho, alto) {
         return { error: `Línea ${lineaActual}: falta cerrar "}" en "${nombreSeccion}" antes de abrir otra sección.` };
       }
 
-      // Extraer el nombre de la sección (la última línea no vacía antes de "{")
       const lineasPrev = buffer.split('\n');
       const noVacias = [];
       for (let j = 0; j < lineasPrev.length; j++) {
@@ -228,7 +227,6 @@ function calcularDesdeTexto(formulaTexto, ancho, alto) {
         return { error: `Línea ${lineaActual}: escribe un nombre antes de "{" (ej: Marco { ... }).` };
       }
 
-      // Si había líneas sueltas antes del nombre de la sección, evaluarlas también
       if (noVacias.length > 1) {
         const sueltas = noVacias.slice(0, -1);
         const itemsSueltos = [];
@@ -283,7 +281,6 @@ function calcularDesdeTexto(formulaTexto, ancho, alto) {
     return { error: `Falta cerrar "}" en la sección "${nombreSeccion}".` };
   }
 
-  // Si quedó contenido fuera de llaves al final, evaluarlo
   const resto = evaluarBloque(buffer, lineaInicioBuffer, mapaElementos, tieneCodigoX, reservadas, ancho, alto);
   if (resto.error) return { error: resto.error };
   if (resto.items.length) {
@@ -336,6 +333,7 @@ async function cargarTodo() {
 
   renderGridVentanas();
   renderTablaElementos();
+  renderTablaPreciosRapidos();
   renderChipsCodigos();
   renderListaVentanasAdmin();
   actualizarPreviewFormula();
@@ -465,6 +463,68 @@ function recalcularCotizacion() {
 
 document.getElementById('in-ancho').addEventListener('input', recalcularCotizacion);
 document.getElementById('in-alto').addEventListener('input', recalcularCotizacion);
+
+// ==========================================
+// VISTA RÁPIDA: PRECIOS ($)
+// ==========================================
+async function guardarPrecioRapido(id, inputEl, btnEl) {
+  const valorTexto = inputEl.value.trim();
+  const nuevoPrecio = Number(valorTexto);
+
+  if (valorTexto === '' || Number.isNaN(nuevoPrecio) || nuevoPrecio < 0) {
+    return toast('Ingresa un precio válido');
+  }
+
+  btnEl.disabled = true;
+  const { error } = await db
+    .from('elementos')
+    .update({ precio: nuevoPrecio })
+    .eq('id', id);
+  btnEl.disabled = false;
+
+  if (error) return toast('Error actualizando precio: ' + error.message);
+
+  toast('Precio actualizado');
+  await cargarTodo();
+}
+
+function renderTablaPreciosRapidos() {
+  const tbody = document.getElementById('tabla-precios-rapidos');
+  if (!tbody) return;
+
+  if (!elementosCache.length) {
+    tbody.innerHTML = '<tr><td colspan="2" class="hint">No hay materiales todavía.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = elementosCache
+    .map(
+      el => `
+      <tr>
+        <td><strong>${escapeHtml(el.nombre)}</strong></td>
+        <td>
+          <div class="precio-rapido-edit">
+            <input type="number" step="0.01" min="0" value="${Number(el.precio || 0)}" data-precio-input="${el.id}" />
+            <button type="button" class="btn-small" data-guardar-precio="${el.id}">Guardar</button>
+          </div>
+        </td>
+      </tr>`
+    )
+    .join('');
+
+  tbody.querySelectorAll('[data-guardar-precio]').forEach(btn => {
+    const id = Number(btn.dataset.guardarPrecio);
+    const input = tbody.querySelector(`[data-precio-input="${id}"]`);
+
+    btn.addEventListener('click', () => guardarPrecioRapido(id, input, btn));
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        guardarPrecioRapido(id, input, btn);
+      }
+    });
+  });
+}
 
 // ==========================================
 // VISTA 2A: FÓRMULAS / VENTANAS (ADMIN)
@@ -649,7 +709,6 @@ document.getElementById('el-modo').addEventListener('change', toggleCampoLongitu
 function limpiarFormElemento() {
   document.getElementById('el-id').value = '';
   document.getElementById('form-elemento').reset();
-  document.getElementById('el-iva').value = '0';
   document.getElementById('el-modo').value = 'cm';
   document.getElementById('el-longitud').value = '600';
   document.getElementById('titulo-form-el').textContent = 'Agregar material';
@@ -668,8 +727,7 @@ document.getElementById('form-elemento').addEventListener('submit', async e => {
   const payload = {
     codigo,
     nombre: document.getElementById('el-nombre').value.trim(),
-    precio_vta_sin_iva: Number(document.getElementById('el-precio').value),
-    vlr_iva_unitario: Number(document.getElementById('el-iva').value),
+    precio: Number(document.getElementById('el-precio').value),
     unidad: modo === 'cm' ? `tramo ${document.getElementById('el-longitud').value}cm` : 'und',
     longitud_total_cm: modo === 'cm' ? Number(document.getElementById('el-longitud').value) : null
   };
@@ -718,8 +776,7 @@ function renderTablaElementos() {
       document.getElementById('el-id').value = el.id;
       document.getElementById('el-codigo').value = codigoDe(el);
       document.getElementById('el-nombre').value = el.nombre;
-      document.getElementById('el-precio').value = el.precio_vta_sin_iva;
-      document.getElementById('el-iva').value = el.vlr_iva_unitario;
+      document.getElementById('el-precio').value = el.precio;
       document.getElementById('el-modo').value = esPorCm ? 'cm' : 'und';
       document.getElementById('el-longitud').value = esPorCm ? el.longitud_total_cm : '';
       document.getElementById('titulo-form-el').textContent = `Editando: ${el.nombre}`;
