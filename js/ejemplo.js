@@ -59,7 +59,6 @@ function normalizarExpresion(expr, tieneCodigoX) {
     .replace(/÷/g, '/')             // ÷ -> /
     .replace(/\^/g, '**');          // ^ -> **
 
-  // Si no existe un material llamado exactamente "x", usar "x" como multiplicación
   if (!tieneCodigoX) {
     s = s.replace(/([\d)])\s*x\s*(?=[\d(a-z_])/g, '$1*');
     s = s.replace(/\s+x\s+/g, '*');
@@ -76,93 +75,75 @@ function normalizarExpresion(expr, tieneCodigoX) {
   return s;
 }
 
-// --- CALCULADORA LIBRE (OBLIGATORIO 1 MATERIAL POR LÍNEA) ---
-function calcularDesdeTexto(formulaTexto, ancho, alto) {
-  const lineas = String(formulaTexto || '').split('\n');
-  const items = [];
-  let total = 0;
+// Evalúa una sola línea de cálculo (obligatorio 1 material del catálogo)
+function evaluarLinea(raw, numLinea, mapaElementos, tieneCodigoX, reservadas, ancho, alto) {
+  const expr = normalizarExpresion(raw, tieneCodigoX);
+  const palabras = expr.match(/\b[a-z_][a-z0-9_]*\b/g) || [];
+  const materialesEnLinea = new Set();
 
-  const mapaElementos = new Map(elementosCache.map(e => [codigoDe(e), e]));
-  const tieneCodigoX = mapaElementos.has('x');
-  const reservadas = new Set(['ancho', 'alto', ...FUNCIONES_MATH]);
-
-  for (let i = 0; i < lineas.length; i++) {
-    const raw = lineas[i].trim();
-    if (!raw || raw.startsWith('#') || raw.startsWith('//')) continue;
-
-    const expr = normalizarExpresion(raw, tieneCodigoX);
-
-    const palabras = expr.match(/\b[a-z_][a-z0-9_]*\b/g) || [];
-    const materialesEnLinea = new Set();
-
-    for (const p of palabras) {
-      if (reservadas.has(p)) continue;
-      if (mapaElementos.has(p)) {
-        materialesEnLinea.add(p);
-      } else {
-        return { error: `Línea ${i + 1}: "${p}" no existe en tu catálogo de precios.` };
-      }
+  for (const p of palabras) {
+    if (reservadas.has(p)) continue;
+    if (mapaElementos.has(p)) {
+      materialesEnLinea.add(p);
+    } else {
+      return { error: `Línea ${numLinea}: "${p}" no existe en tu catálogo de precios.` };
     }
+  }
 
-    if (materialesEnLinea.size === 0) {
-      return {
-        error: `Línea ${i + 1}: falta un material del catálogo en "${raw}".`
-      };
-    }
+  if (materialesEnLinea.size === 0) {
+    return { error: `Línea ${numLinea}: falta un material del catálogo en "${raw}".` };
+  }
 
-    if (materialesEnLinea.size > 1) {
-      return {
-        error: `Línea ${i + 1}: solo se permite 1 material por línea (pusiste: ${[...materialesEnLinea].join(', ')}).`
-      };
-    }
+  if (materialesEnLinea.size > 1) {
+    return {
+      error: `Línea ${numLinea}: solo se permite 1 material por línea (pusiste: ${[...materialesEnLinea].join(', ')}).`
+    };
+  }
 
-    const cod = [...materialesEnLinea][0];
-    const el = mapaElementos.get(cod);
-    const esPorCm = el.longitud_total_cm && Number(el.longitud_total_cm) > 0;
-    const valorBase = esPorCm
-      ? Number(el.precio) / Number(el.longitud_total_cm)
-      : Number(el.precio);
+  const cod = [...materialesEnLinea][0];
+  const el = mapaElementos.get(cod);
+  const esPorCm = el.longitud_total_cm && Number(el.longitud_total_cm) > 0;
+  const valorBase = esPorCm
+    ? Number(el.precio) / Number(el.longitud_total_cm)
+    : Number(el.precio);
 
-    let fn;
-    try {
-      fn = new Function(
-        'ancho', 'alto', 'round', 'ceil', 'floor', 'abs', 'sqrt', 'min', 'max', cod,
-        `return (${expr});`
-      );
-    } catch {
-      return { error: `Línea ${i + 1}: no se pudo leer la operación "${raw}".` };
-    }
+  let fn;
+  try {
+    fn = new Function(
+      'ancho', 'alto', 'round', 'ceil', 'floor', 'abs', 'sqrt', 'min', 'max', cod,
+      `return (${expr});`
+    );
+  } catch {
+    return { error: `Línea ${numLinea}: no se pudo leer la operación "${raw}".` };
+  }
 
-    const evaluar = valMat =>
-      fn(
-        Number(ancho), Number(alto),
-        Math.round, Math.ceil, Math.floor, Math.abs, Math.sqrt, Math.min, Math.max,
-        valMat
-      );
+  const evaluar = valMat =>
+    fn(
+      Number(ancho), Number(alto),
+      Math.round, Math.ceil, Math.floor, Math.abs, Math.sqrt, Math.min, Math.max,
+      valMat
+    );
 
-    let subtotal, cantidad;
-    try {
-      subtotal = evaluar(valorBase);
-      const cantCalc = evaluar(1) - evaluar(0);
-      cantidad = Number.isFinite(cantCalc) ? cantCalc : (valorBase ? subtotal / valorBase : 0);
-    } catch {
-      return { error: `Línea ${i + 1}: error al calcular "${raw}".` };
-    }
+  let subtotal, cantidad;
+  try {
+    subtotal = evaluar(valorBase);
+    const cantCalc = evaluar(1) - evaluar(0);
+    cantidad = Number.isFinite(cantCalc) ? cantCalc : (valorBase ? subtotal / valorBase : 0);
+  } catch {
+    return { error: `Línea ${numLinea}: error al calcular "${raw}".` };
+  }
 
-    if (typeof subtotal !== 'number' || Number.isNaN(subtotal) || !Number.isFinite(subtotal)) {
-      return { error: `Línea ${i + 1}: "${raw}" no devolvió un número válido.` };
-    }
+  if (typeof subtotal !== 'number' || Number.isNaN(subtotal) || !Number.isFinite(subtotal)) {
+    return { error: `Línea ${numLinea}: "${raw}" no devolvió un número válido.` };
+  }
 
-    const cm = esPorCm ? cantidad : 0;
-    // Por cm: cantidad_usada / longitud_del_tramo redondeado hacia arriba (0.1 -> 1, 1.4 -> 2)
-    // Por unidad: exactamente el número de unidades de la operación
-    const und = esPorCm
-      ? (cantidad > 0 ? Math.ceil(cantidad / Number(el.longitud_total_cm)) : 0)
-      : cantidad;
+  const cm = esPorCm ? cantidad : 0;
+  const und = esPorCm
+    ? (cantidad > 0 ? Math.ceil(cantidad / Number(el.longitud_total_cm)) : 0)
+    : cantidad;
 
-    total += subtotal;
-
-    items.push({
+  return {
+    item: {
       codigo: cod,
       nombre: el.nombre,
       esPorCm,
@@ -170,14 +151,151 @@ function calcularDesdeTexto(formulaTexto, ancho, alto) {
       und,
       valorBase,
       subtotal
-    });
-  }
+    }
+  };
+}
 
-  if (items.length === 0) {
-    return { error: 'Escribe al menos una línea con un material.' };
+// Evalúa un bloque de texto (varias líneas o separadas por ";") y devuelve sus items y total
+function evaluarBloque(textoBloque, lineaInicial, mapaElementos, tieneCodigoX, reservadas, ancho, alto) {
+  const lineas = String(textoBloque || '').split('\n');
+  const items = [];
+  let total = 0;
+
+  for (let i = 0; i < lineas.length; i++) {
+    const numLinea = lineaInicial + i;
+    const partes = lineas[i].split(';');
+
+    for (const parte of partes) {
+      const raw = parte.trim();
+      if (!raw || raw.startsWith('#') || raw.startsWith('//')) continue;
+
+      const res = evaluarLinea(raw, numLinea, mapaElementos, tieneCodigoX, reservadas, ancho, alto);
+      if (res.error) return { error: res.error };
+
+      items.push(res.item);
+      total += res.item.subtotal;
+    }
   }
 
   return { items, total };
+}
+
+// --- MOTOR CON SECCIONES DINÁMICAS: Nombre { calculos } ---
+function calcularDesdeTexto(formulaTexto, ancho, alto) {
+  const texto = String(formulaTexto || '');
+  const mapaElementos = new Map(elementosCache.map(e => [codigoDe(e), e]));
+  const tieneCodigoX = mapaElementos.has('x');
+  const reservadas = new Set(['ancho', 'alto', ...FUNCIONES_MATH]);
+
+  // Compatibilidad con fórmulas antiguas sin llaves { }
+  if (!texto.includes('{') && !texto.includes('}')) {
+    const bloque = evaluarBloque(texto, 1, mapaElementos, tieneCodigoX, reservadas, ancho, alto);
+    if (bloque.error) return { error: bloque.error };
+    if (!bloque.items.length) return { error: 'Escribe al menos una línea con un material.' };
+    return {
+      secciones: [{ nombre: null, items: bloque.items, total: bloque.total }],
+      total: bloque.total
+    };
+  }
+
+  const secciones = [];
+  let totalGeneral = 0;
+
+  let enBloque = false;
+  let nombreSeccion = '';
+  let buffer = '';
+  let lineaActual = 1;
+  let lineaInicioBuffer = 1;
+
+  for (let i = 0; i < texto.length; i++) {
+    const ch = texto[i];
+
+    if (ch === '{') {
+      if (enBloque) {
+        return { error: `Línea ${lineaActual}: falta cerrar "}" en "${nombreSeccion}" antes de abrir otra sección.` };
+      }
+
+      // Extraer el nombre de la sección (la última línea no vacía antes de "{")
+      const lineasPrev = buffer.split('\n');
+      const noVacias = [];
+      for (let j = 0; j < lineasPrev.length; j++) {
+        const l = lineasPrev[j].trim();
+        if (!l || l.startsWith('#') || l.startsWith('//')) continue;
+        noVacias.push({ texto: l, numLinea: lineaInicioBuffer + j });
+      }
+
+      if (!noVacias.length) {
+        return { error: `Línea ${lineaActual}: escribe un nombre antes de "{" (ej: Marco { ... }).` };
+      }
+
+      // Si había líneas sueltas antes del nombre de la sección, evaluarlas también
+      if (noVacias.length > 1) {
+        const sueltas = noVacias.slice(0, -1);
+        const itemsSueltos = [];
+        let totalSueltos = 0;
+        for (const s of sueltas) {
+          const res = evaluarLinea(s.texto, s.numLinea, mapaElementos, tieneCodigoX, reservadas, ancho, alto);
+          if (res.error) return { error: res.error };
+          itemsSueltos.push(res.item);
+          totalSueltos += res.item.subtotal;
+        }
+        secciones.push({ nombre: 'General', items: itemsSueltos, total: totalSueltos });
+        totalGeneral += totalSueltos;
+      }
+
+      nombreSeccion = noVacias[noVacias.length - 1].texto.replace(/:+$/, '').trim();
+      if (!nombreSeccion) {
+        return { error: `Línea ${lineaActual}: escribe un nombre válido antes de "{".` };
+      }
+
+      enBloque = true;
+      buffer = '';
+      lineaInicioBuffer = lineaActual;
+    } else if (ch === '}') {
+      if (!enBloque) {
+        return { error: `Línea ${lineaActual}: hay una "}" de más.` };
+      }
+
+      const bloque = evaluarBloque(buffer, lineaInicioBuffer, mapaElementos, tieneCodigoX, reservadas, ancho, alto);
+      if (bloque.error) return { error: bloque.error };
+      if (!bloque.items.length) {
+        return { error: `La sección "${nombreSeccion}" está vacía.` };
+      }
+
+      secciones.push({
+        nombre: nombreSeccion,
+        items: bloque.items,
+        total: bloque.total
+      });
+      totalGeneral += bloque.total;
+
+      enBloque = false;
+      nombreSeccion = '';
+      buffer = '';
+      lineaInicioBuffer = lineaActual;
+    } else {
+      buffer += ch;
+      if (ch === '\n') lineaActual++;
+    }
+  }
+
+  if (enBloque) {
+    return { error: `Falta cerrar "}" en la sección "${nombreSeccion}".` };
+  }
+
+  // Si quedó contenido fuera de llaves al final, evaluarlo
+  const resto = evaluarBloque(buffer, lineaInicioBuffer, mapaElementos, tieneCodigoX, reservadas, ancho, alto);
+  if (resto.error) return { error: resto.error };
+  if (resto.items.length) {
+    secciones.push({ nombre: 'General', items: resto.items, total: resto.total });
+    totalGeneral += resto.total;
+  }
+
+  if (!secciones.length) {
+    return { error: 'Escribe al menos una sección o línea con un material.' };
+  }
+
+  return { secciones, total: totalGeneral };
 }
 
 // --- Navegación ---
@@ -259,6 +377,8 @@ function renderGridVentanas() {
 
 function recalcularCotizacion() {
   const panelRes = document.getElementById('panel-resultado');
+  const contSecciones = document.getElementById('resultado-secciones');
+
   if (!ventanaSeleccionada) {
     panelRes.classList.add('hidden');
     return;
@@ -273,14 +393,11 @@ function recalcularCotizacion() {
   }
 
   const res = calcularDesdeTexto(ventanaSeleccionada.formula_texto, ancho, alto);
-  const tbody = document.getElementById('tabla-resultado');
-  const tfoot = document.getElementById('tabla-resultado-total');
 
   if (res.error) {
     document.getElementById('resultado-total').textContent = 'Error';
     document.getElementById('subtitulo-resultado').textContent = res.error;
-    tbody.innerHTML = '';
-    tfoot.innerHTML = '';
+    contSecciones.innerHTML = '';
     panelRes.classList.remove('hidden');
     return;
   }
@@ -289,24 +406,60 @@ function recalcularCotizacion() {
     `${ventanaSeleccionada.nombre} · ${ancho || 0} cm × ${alto || 0} cm`;
   document.getElementById('resultado-total').textContent = money(res.total);
 
-  tbody.innerHTML = res.items
-    .map(
-      it => `
-      <tr>
-        <td><strong>${escapeHtml(it.nombre)}</strong></td>
-        <td>${it.esPorCm ? `${Number(it.cm.toFixed(2))} cm` : '—'}</td>
-        <td>${Number(it.und.toFixed(2))} und</td>
-        <td><strong>${money(it.subtotal)}</strong></td>
-      </tr>`
-    )
+  const tieneSeccionesNombradas = res.secciones.some(s => s.nombre);
+
+  const htmlSecciones = res.secciones
+    .map(sec => {
+      const titulo = sec.nombre
+        ? `<h3 class="seccion-titulo">Desglose ${escapeHtml(sec.nombre)}</h3>`
+        : '';
+      const etiquetaTotal = sec.nombre
+        ? `Total ${escapeHtml(sec.nombre)}`
+        : 'TOTAL';
+
+      const filas = sec.items
+        .map(
+          it => `
+          <tr>
+            <td><strong>${escapeHtml(it.nombre)}</strong></td>
+            <td>${it.esPorCm ? `${Number(it.cm.toFixed(2))} cm` : '—'}</td>
+            <td>${Number(it.und.toFixed(2))} und</td>
+            <td><strong>${money(it.subtotal)}</strong></td>
+          </tr>`
+        )
+        .join('');
+
+      return `
+        <div class="seccion-resultado">
+          ${titulo}
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Material</th>
+                  <th>cm usados</th>
+                  <th>Unidades</th>
+                  <th>Valor</th>
+                </tr>
+              </thead>
+              <tbody>${filas}</tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="3"><strong>${etiquetaTotal}</strong></td>
+                  <td><strong>${money(sec.total)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>`;
+    })
     .join('');
 
-  tfoot.innerHTML = `
-    <tr>
-      <td colspan="3"><strong>TOTAL</strong></td>
-      <td><strong>${money(res.total)}</strong></td>
-    </tr>`;
+  const htmlTotalGeneral = tieneSeccionesNombradas
+    ? `<div class="total-general-bar"><span>TOTAL</span><strong>${money(res.total)}</strong></div>`
+    : '';
 
+  contSecciones.innerHTML = htmlSecciones + htmlTotalGeneral;
   panelRes.classList.remove('hidden');
 }
 
@@ -334,9 +487,12 @@ function renderChipsCodigos() {
   cont.querySelectorAll('[data-insert]').forEach(chip => {
     chip.addEventListener('click', () => {
       const ta = document.getElementById('formula-texto');
-      const prefijo = ta.value && !ta.value.endsWith('\n') ? '\n' : '';
-      ta.value += `${prefijo}${chip.dataset.insert} * `;
+      const insertar = `${chip.dataset.insert} * `;
+      const start = ta.selectionStart ?? ta.value.length;
+      const end = ta.selectionEnd ?? ta.value.length;
+      ta.value = ta.value.slice(0, start) + insertar + ta.value.slice(end);
       ta.focus();
+      ta.setSelectionRange(start + insertar.length, start + insertar.length);
       actualizarPreviewFormula();
     });
   });
@@ -359,19 +515,32 @@ function actualizarPreviewFormula() {
     return;
   }
 
-  const filas = res.items
-    .map(it => {
-      const detalleCant = it.esPorCm
-        ? `${Number(it.cm.toFixed(2))} cm (${it.und} und)`
-        : `${Number(it.und.toFixed(2))} und`;
-      return `<div><code>${it.codigo}</code> (${escapeHtml(it.nombre)}): <strong>${detalleCant}</strong> → <strong>${money(it.subtotal)}</strong></div>`;
+  const bloquesHtml = res.secciones
+    .map(sec => {
+      const filas = sec.items
+        .map(it => {
+          const detalleCant = it.esPorCm
+            ? `${Number(it.cm.toFixed(2))} cm (${it.und} und)`
+            : `${Number(it.und.toFixed(2))} und`;
+          return `<div><code>${it.codigo}</code> (${escapeHtml(it.nombre)}): <strong>${detalleCant}</strong> → <strong>${money(it.subtotal)}</strong></div>`;
+        })
+        .join('');
+
+      if (!sec.nombre) return `<div class="preview-seccion">${filas}</div>`;
+
+      return `
+        <div class="preview-seccion">
+          <div class="preview-seccion-titulo">Desglose ${escapeHtml(sec.nombre)}</div>
+          ${filas}
+          <div class="preview-seccion-total">Total ${escapeHtml(sec.nombre)}: ${money(sec.total)}</div>
+        </div>`;
     })
     .join('');
 
   salida.innerHTML = `
-    ${filas}
+    ${bloquesHtml}
     <div style="margin-top:0.6rem;padding-top:0.5rem;border-top:1px solid #e5e7eb;">
-      <strong>Total dinero: ${money(res.total)}</strong>
+      <strong>TOTAL: ${money(res.total)}</strong>
     </div>`;
 }
 
@@ -394,7 +563,6 @@ document.getElementById('form-formula').addEventListener('submit', async e => {
   const nombre = document.getElementById('formula-nombre').value.trim();
   const formula_texto = document.getElementById('formula-texto').value.trim();
 
-  // Validar antes de guardar
   const prueba = calcularDesdeTexto(formula_texto, 100, 100);
   if (prueba.error) return toast(prueba.error);
 
@@ -424,7 +592,7 @@ function renderListaVentanasAdmin() {
       <li>
         <div>
           <strong>${escapeHtml(p.nombre)}</strong>
-          <div class="hint">${escapeHtml((p.formula_texto || '').replace(/\n/g, ' · '))}</div>
+          <div class="hint">${escapeHtml((p.formula_texto || '').replace(/\s+/g, ' ').trim())}</div>
         </div>
         <div>
           <button type="button" class="btn-small" data-edit-p="${p.id}">Editar</button>

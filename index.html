@@ -52,20 +52,7 @@
           </div>
         </div>
 
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Material</th>
-                <th>cm usados</th>
-                <th>Unidades</th>
-                <th>Valor</th>
-              </tr>
-            </thead>
-            <tbody id="tabla-resultado"></tbody>
-            <tfoot id="tabla-resultado-total"></tfoot>
-          </table>
-        </div>
+        <div id="resultado-secciones"></div>
       </div>
     </section>
 
@@ -97,10 +84,10 @@
             </div>
 
             <div class="field">
-              <label for="formula-texto">Fórmula (1 material del catálogo por línea)</label>
-              <textarea id="formula-texto" rows="6" placeholder="(alto + ancho)2 * div1&#10;div2 * ancho&#10;div3 * ancho&#10;3 * div4&#10;empaque * (ancho + alto) * 2" required></textarea>
+              <label for="formula-texto">Fórmula (agrupa con Nombre { ... }, 1 material por línea)</label>
+              <textarea id="formula-texto" rows="9" placeholder="Marco {&#10;  div1 * alto * 2&#10;  div2 * ancho&#10;}&#10;&#10;Puerta {&#10;  div1 * alto * 4&#10;  rodachina * 4&#10;}" required></textarea>
               <small class="hint">
-                Usa <code>ancho</code>, <code>alto</code> y cualquier operación aritmética (<code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, paréntesis). Cada línea debe llevar exactamente <strong>1 material</strong>.
+                Usa <code>Nombre { ... }</code> para separar bloques (ej: <code>Marco</code>, <code>Puerta</code> o cualquier nombre). Dentro usa <code>ancho</code>, <code>alto</code> y <strong>1 material</strong> por línea.
               </small>
             </div>
 
