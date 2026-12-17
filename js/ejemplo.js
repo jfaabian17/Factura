@@ -374,7 +374,11 @@ function renderGridVentanas() {
   grid.querySelectorAll('[data-ventana-id]').forEach(btn => {
     btn.addEventListener('click', () => {
       const id = Number(btn.dataset.ventanaId);
+      const cambioVentana = !ventanaSeleccionada || ventanaSeleccionada.id !== id;
       ventanaSeleccionada = plantillasCache.find(p => p.id === id) || null;
+      if (cambioVentana) {
+        document.getElementById('in-mano-obra').value = '';
+      }
       renderGridVentanas();
       document.getElementById('titulo-ventana-activa').textContent =
         `2. Medidas para ${ventanaSeleccionada.nombre} (en cm)`;
@@ -388,6 +392,7 @@ function renderGridVentanas() {
 function recalcularCotizacion() {
   const panelRes = document.getElementById('panel-resultado');
   const contSecciones = document.getElementById('resultado-secciones');
+  const boxManoObra = document.getElementById('box-mano-obra');
   const btnExcel = document.getElementById('btn-exportar-excel');
   const btnAgregar = document.getElementById('btn-agregar-factura');
 
@@ -413,15 +418,22 @@ function recalcularCotizacion() {
     document.getElementById('resultado-total').textContent = 'Error';
     document.getElementById('subtitulo-resultado').textContent = res.error;
     contSecciones.innerHTML = '';
+    boxManoObra.classList.add('hidden');
     btnExcel.classList.add('hidden');
     btnAgregar.classList.add('hidden');
     panelRes.classList.remove('hidden');
     return;
   }
 
+  const manoObraRaw = Number(document.getElementById('in-mano-obra').value || 0);
+  const manoObra = Number.isFinite(manoObraRaw) && manoObraRaw > 0 ? manoObraRaw : 0;
+  const totalMateriales = res.total;
+  const totalVenta = totalMateriales + manoObra;
+
   document.getElementById('subtitulo-resultado').textContent =
     `${ventanaSeleccionada.nombre} · ${ancho || 0} cm × ${alto || 0} cm`;
-  document.getElementById('resultado-total').textContent = money(res.total);
+  document.getElementById('resultado-total').textContent = money(totalVenta);
+  document.getElementById('resultado-total-venta').textContent = money(totalVenta);
 
   const tieneSeccionesNombradas = res.secciones.some(s => s.nombre);
 
@@ -432,7 +444,7 @@ function recalcularCotizacion() {
         : '';
       const etiquetaTotal = sec.nombre
         ? `Total ${escapeHtml(sec.nombre)}`
-        : 'TOTAL';
+        : 'TOTAL MATERIALES';
 
       const filas = sec.items
         .map(
@@ -472,20 +484,23 @@ function recalcularCotizacion() {
     })
     .join('');
 
-  const htmlTotalGeneral = tieneSeccionesNombradas
-    ? `<div class="total-general-bar"><span>TOTAL</span><strong>${money(res.total)}</strong></div>`
+  const htmlTotalMateriales = tieneSeccionesNombradas
+    ? `<div class="total-general-bar"><span>TOTAL MATERIALES</span><strong>${money(totalMateriales)}</strong></div>`
     : '';
 
-  contSecciones.innerHTML = htmlSecciones + htmlTotalGeneral;
+  contSecciones.innerHTML = htmlSecciones + htmlTotalMateriales;
 
   ultimaCotizacion = {
     ventana: ventanaSeleccionada.nombre,
     ancho: ancho || 0,
     alto: alto || 0,
     secciones: res.secciones,
-    total: res.total
+    totalMateriales,
+    manoObra,
+    total: totalVenta
   };
 
+  boxManoObra.classList.remove('hidden');
   btnExcel.classList.remove('hidden');
   btnAgregar.classList.remove('hidden');
   panelRes.classList.remove('hidden');
@@ -493,23 +508,22 @@ function recalcularCotizacion() {
 
 document.getElementById('in-ancho').addEventListener('input', recalcularCotizacion);
 document.getElementById('in-alto').addEventListener('input', recalcularCotizacion);
+document.getElementById('in-mano-obra').addEventListener('input', recalcularCotizacion);
 
-// Exportar una sola cotización rápida a Excel
+// Exportar costos internos (para ustedes) de una cotización a Excel
 function exportarCotizacionExcel() {
   if (!ultimaCotizacion) return toast('Primero calcula una cotización');
   if (typeof XLSX === 'undefined') return toast('No se cargó la librería de Excel');
 
-  const { ventana, ancho, alto, secciones, total } = ultimaCotizacion;
+  const { ventana, ancho, alto, secciones, totalMateriales, manoObra, total } = ultimaCotizacion;
   const fecha = hoyISO();
 
   const filas = [
-    ['Cotización', ventana],
+    ['Control interno de costos', ventana],
     ['Medidas (cm)', `${ancho} × ${alto}`],
     ['Fecha', fecha],
     []
   ];
-
-  const tieneSeccionesNombradas = secciones.some(s => s.nombre);
 
   for (const sec of secciones) {
     if (sec.nombre) filas.push([`Desglose ${sec.nombre}`]);
@@ -524,28 +538,29 @@ function exportarCotizacionExcel() {
       ]);
     }
 
-    filas.push([sec.nombre ? `Total ${sec.nombre}` : 'TOTAL', '', '', Math.round(sec.total)]);
+    filas.push([sec.nombre ? `Total ${sec.nombre}` : 'Subtotal', '', '', Math.round(sec.total)]);
     filas.push([]);
   }
 
-  if (tieneSeccionesNombradas) {
-    filas.push(['TOTAL GENERAL', '', '', Math.round(total)]);
-  }
+  filas.push(['TOTAL MATERIALES', '', '', Math.round(totalMateriales)]);
+  filas.push(['Mano de obra', '', '', Math.round(manoObra)]);
+  filas.push(['TOTAL VENTA', '', '', Math.round(total)]);
 
   const hoja = XLSX.utils.aoa_to_sheet(filas);
   hoja['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 12 }, { wch: 16 }];
 
   const libro = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(libro, hoja, 'Cotizacion');
+  XLSX.utils.book_append_sheet(libro, hoja, 'Costos');
 
   const nombreLimpio = normalizarCodigo(ventana) || 'ventana';
-  XLSX.writeFile(libro, `cotizacion_${nombreLimpio}_${ancho}x${alto}.xlsx`);
+  XLSX.writeFile(libro, `costos_${nombreLimpio}_${ancho}x${alto}.xlsx`);
 }
 
 document.getElementById('btn-exportar-excel').addEventListener('click', exportarCotizacionExcel);
 
 // ==========================================
 // FACTURA MULTI-CÁLCULO + MODAL EMITIR
+// (Al cliente solo se le muestra el precio final de venta)
 // ==========================================
 function clonarCotizacion(cot) {
   return {
@@ -553,12 +568,9 @@ function clonarCotizacion(cot) {
     ventana: cot.ventana,
     ancho: cot.ancho,
     alto: cot.alto,
-    total: cot.total,
-    secciones: cot.secciones.map(s => ({
-      nombre: s.nombre,
-      total: s.total,
-      items: s.items.map(it => ({ ...it }))
-    }))
+    totalMateriales: cot.totalMateriales,
+    manoObra: cot.manoObra,
+    total: cot.total
   };
 }
 
@@ -665,54 +677,18 @@ function exportarFacturaExcel(datosCliente, lista) {
     ['C.C. / NIT', datosCliente.cc],
     ['Fecha', datosCliente.fecha],
     [],
-    ['RESUMEN DE CÁLCULOS'],
-    ['#', 'Ventana / Cálculo', 'Medidas (cm)', 'Subtotal']
+    ['#', 'Descripción', 'Medidas (cm)', 'Valor']
   ];
 
   lista.forEach((item, idx) => {
     filas.push([idx + 1, item.ventana, `${item.ancho} × ${item.alto}`, Math.round(item.total)]);
   });
 
+  filas.push([]);
   filas.push(['', '', 'TOTAL FACTURA', Math.round(granTotal)]);
-  filas.push([]);
-  filas.push(['DESGLOSE DE MATERIALES']);
-  filas.push([]);
-
-  lista.forEach((item, idx) => {
-    filas.push([`#${idx + 1} · ${item.ventana} (${item.ancho} × ${item.alto} cm)`]);
-    const tieneSecciones = item.secciones.some(s => s.nombre);
-
-    for (const sec of item.secciones) {
-      if (sec.nombre) filas.push([`Desglose ${sec.nombre}`]);
-      filas.push(['Material', 'cm usados', 'Unidades', 'Valor']);
-
-      for (const mat of sec.items) {
-        filas.push([
-          mat.nombre,
-          mat.esPorCm ? Number(mat.cm.toFixed(2)) : '',
-          Number(mat.und.toFixed(2)),
-          Math.round(mat.subtotal)
-        ]);
-      }
-
-      filas.push([
-        sec.nombre ? `Total ${sec.nombre}` : `Subtotal #${idx + 1}`,
-        '',
-        '',
-        Math.round(sec.total)
-      ]);
-    }
-
-    if (tieneSecciones) {
-      filas.push([`Subtotal #${idx + 1} (${item.ventana})`, '', '', Math.round(item.total)]);
-    }
-    filas.push([]);
-  });
-
-  filas.push(['TOTAL FACTURA', '', '', Math.round(granTotal)]);
 
   const hoja = XLSX.utils.aoa_to_sheet(filas);
-  hoja['!cols'] = [{ wch: 30 }, { wch: 16 }, { wch: 16 }, { wch: 16 }];
+  hoja['!cols'] = [{ wch: 6 }, { wch: 28 }, { wch: 18 }, { wch: 16 }];
 
   const libro = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(libro, hoja, 'Factura');
@@ -726,7 +702,7 @@ function imprimirFactura(datosCliente, lista) {
   const granTotal = lista.reduce((acc, item) => acc + item.total, 0);
   const cont = document.getElementById('factura-imprimible');
 
-  const resumenFilas = lista
+  const filas = lista
     .map(
       (item, idx) => `
       <tr>
@@ -736,52 +712,6 @@ function imprimirFactura(datosCliente, lista) {
         <td><strong>${money(item.total)}</strong></td>
       </tr>`
     )
-    .join('');
-
-  const detalleHtml = lista
-    .map((item, idx) => {
-      const seccionesHtml = item.secciones
-        .map(sec => {
-          const filas = sec.items
-            .map(
-              mat => `
-              <tr>
-                <td>${escapeHtml(mat.nombre)}</td>
-                <td>${mat.esPorCm ? `${Number(mat.cm.toFixed(2))} cm` : '—'}</td>
-                <td>${Number(mat.und.toFixed(2))} und</td>
-                <td>${money(mat.subtotal)}</td>
-              </tr>`
-            )
-            .join('');
-
-          return `
-            ${sec.nombre ? `<h4>Desglose ${escapeHtml(sec.nombre)}</h4>` : ''}
-            <table>
-              <thead>
-                <tr>
-                  <th>Material</th>
-                  <th>cm usados</th>
-                  <th>Unidades</th>
-                  <th>Valor</th>
-                </tr>
-              </thead>
-              <tbody>${filas}</tbody>
-              <tfoot>
-                <tr>
-                  <td colspan="3"><strong>${sec.nombre ? `Total ${escapeHtml(sec.nombre)}` : `Subtotal #${idx + 1}`}</strong></td>
-                  <td><strong>${money(sec.total)}</strong></td>
-                </tr>
-              </tfoot>
-            </table>`;
-        })
-        .join('');
-
-      return `
-        <div class="print-bloque">
-          <h3>#${idx + 1} · ${escapeHtml(item.ventana)} (${item.ancho} × ${item.alto} cm) — ${money(item.total)}</h3>
-          ${seccionesHtml}
-        </div>`;
-    })
     .join('');
 
   cont.innerHTML = `
@@ -800,21 +730,19 @@ function imprimirFactura(datosCliente, lista) {
     </div>
 
     <div class="print-bloque">
-      <h3>Resumen</h3>
+      <h3>Detalle</h3>
       <table>
         <thead>
           <tr>
             <th>#</th>
-            <th>Cálculo</th>
+            <th>Descripción</th>
             <th>Medidas</th>
-            <th>Subtotal</th>
+            <th>Valor</th>
           </tr>
         </thead>
-        <tbody>${resumenFilas}</tbody>
+        <tbody>${filas}</tbody>
       </table>
     </div>
-
-    ${detalleHtml}
 
     <div class="print-total-final">
       <span>TOTAL FACTURA</span>
@@ -823,6 +751,35 @@ function imprimirFactura(datosCliente, lista) {
   `;
 
   window.print();
+}
+
+function enviarFacturaWhatsApp(datosCliente, lista) {
+  const granTotal = lista.reduce((acc, item) => acc + item.total, 0);
+  const telLimpio = (document.getElementById('fac-telefono')?.value || '').replace(/\D/g, '');
+  const numero = telLimpio.length === 10 ? `57${telLimpio}` : telLimpio;
+
+  const lineas = [
+    '*FACTURA*',
+    `*Cliente:* ${datosCliente.nombre}`,
+    `*C.C. / NIT:* ${datosCliente.cc}`,
+    `*Fecha:* ${datosCliente.fecha}`,
+    '',
+    '*Detalle:*'
+  ];
+
+  lista.forEach((item, idx) => {
+    lineas.push(`${idx + 1}. *${item.ventana}* (${item.ancho} × ${item.alto} cm) — ${money(item.total)}`);
+  });
+
+  lineas.push('');
+  lineas.push(`*TOTAL: ${money(granTotal)}*`);
+
+  const texto = encodeURIComponent(lineas.join('\n'));
+  const url = numero
+    ? `https://wa.me/${numero}?text=${texto}`
+    : `https://wa.me/?text=${texto}`;
+
+  window.open(url, '_blank');
 }
 
 document.getElementById('btn-agregar-factura').addEventListener('click', agregarAFactura);
@@ -865,35 +822,6 @@ document.getElementById('btn-imprimir-factura').addEventListener('click', () => 
   cerrarModalFactura();
   imprimirFactura(datos, lista);
 });
-
-function enviarFacturaWhatsApp(datosCliente, lista) {
-  const granTotal = lista.reduce((acc, item) => acc + item.total, 0);
-  const telLimpio = (document.getElementById('fac-telefono')?.value || '').replace(/\D/g, '');
-  const numero = telLimpio.length === 10 ? `57${telLimpio}` : telLimpio;
-
-  const lineas = [
-    '*FACTURA*',
-    `*Cliente:* ${datosCliente.nombre}`,
-    `*C.C. / NIT:* ${datosCliente.cc}`,
-    `*Fecha:* ${datosCliente.fecha}`,
-    '',
-    '*Detalle:*'
-  ];
-
-  lista.forEach((item, idx) => {
-    lineas.push(`${idx + 1}. *${item.ventana}* (${item.ancho} × ${item.alto} cm) — ${money(item.total)}`);
-  });
-
-  lineas.push('');
-  lineas.push(`*TOTAL: ${money(granTotal)}*`);
-
-  const texto = encodeURIComponent(lineas.join('\n'));
-  const url = numero
-    ? `https://wa.me/${numero}?text=${texto}`
-    : `https://wa.me/?text=${texto}`;
-
-  window.open(url, '_blank');
-}
 
 document.getElementById('btn-whatsapp-factura').addEventListener('click', () => {
   const datos = leerDatosClienteModal();
@@ -1041,7 +969,7 @@ function actualizarPreviewFormula() {
   salida.innerHTML = `
     ${bloquesHtml}
     <div style="margin-top:0.6rem;padding-top:0.5rem;border-top:1px solid #e5e7eb;">
-      <strong>TOTAL: ${money(res.total)}</strong>
+      <strong>TOTAL MATERIALES: ${money(res.total)}</strong>
     </div>`;
 }
 
