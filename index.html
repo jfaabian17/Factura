@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cotizador de Ventanas</title>
-  <link rel="stylesheet" href="css/ejemplo.css?v=14" />
+  <title>Cotizador</title>
+  <link rel="stylesheet" href="css/ejemplo.css?v=17" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -21,8 +21,15 @@
   <main class="container">
     <!-- VISTA PRINCIPAL (PARA TUS PADRES) -->
     <section id="view-cotizar" class="view active">
+      <!-- SELECTOR DE CATEGORÍA INDEPENDIENTE -->
+      <div class="cat-tabs" id="cotizar-cat-tabs">
+        <button type="button" class="cat-tab active" data-cat="ventanas">Ventanas</button>
+        <button type="button" class="cat-tab" data-cat="puertas">Puertas</button>
+        <button type="button" class="cat-tab" data-cat="divisiones">Divisiones</button>
+      </div>
+
       <div class="card">
-        <h2>1. Escoge el tipo de ventana</h2>
+        <h2 id="titulo-paso-1">1. Escoge el tipo de ventana</h2>
         <div id="grid-ventanas" class="ventanas-grid">
           <p class="hint">Cargando...</p>
         </div>
@@ -40,7 +47,7 @@
             <input id="in-alto" type="number" step="0.01" min="0" placeholder="Ej: 145" />
           </div>
           <div class="field big-field">
-            <label for="in-puertas">Cantidad de puertas — cp</label>
+            <label id="label-in-puertas" for="in-puertas">Cantidad de puertas — cp</label>
             <input id="in-puertas" type="number" step="1" min="1" value="2" inputmode="numeric" placeholder="Ej: 2" />
           </div>
           <div class="field big-field">
@@ -69,8 +76,10 @@
             <button type="button" class="btn-primary btn-accion-agregar">+ Agregar a la factura</button>
             <button type="button" class="btn-excel btn-accion-excel">Exportar costos</button>
             <div class="total-box">
-              <span class="total-label">TOTAL VENTA</span>
+              <span class="total-label">TOTAL VENTA (CON LAM)</span>
               <span id="resultado-total" class="total-badge">$0</span>
+              <span id="resultado-total-exacto" class="total-sub"></span>
+              <span id="resultado-total-sin-lam" class="total-sub"></span>
             </div>
           </div>
         </div>
@@ -83,16 +92,26 @@
 
         <div id="resultado-secciones"></div>
 
-        <!-- MANO DE OBRA, PRECIO FINAL DE VENTA Y BOTONES AL FINAL -->
+        <!-- MANO DE OBRA, PRECIO FINAL DE VENTA (CON Y SIN LAM) Y BOTONES AL FINAL -->
         <div id="box-mano-obra" class="mano-obra-box">
           <div class="mano-obra-row">
             <label for="in-mano-obra">Mano de obra ($)</label>
             <input id="in-mano-obra" class="in-mano-obra" type="number" step="100" min="0" placeholder="Ej: 12000" />
           </div>
-          <div class="total-venta-bar">
-            <span>TOTAL VENTA (precio al cliente)</span>
-            <strong id="resultado-total-venta">$0</strong>
+
+          <div class="resumen-totales-grid">
+            <div class="total-venta-card total-venta-principal">
+              <span class="resumen-card-label">TOTAL VENTA (CON LAM)</span>
+              <strong id="resultado-total-venta" class="resumen-card-valor">$0</strong>
+              <span id="resultado-total-venta-exacto" class="resumen-card-exacto">Exacto: $0</span>
+            </div>
+            <div class="total-venta-card total-venta-secundario">
+              <span class="resumen-card-label">TOTAL VENTA (SIN LAM)</span>
+              <strong id="resultado-total-venta-sin-lam" class="resumen-card-valor">$0</strong>
+              <span id="resultado-total-venta-sin-lam-exacto" class="resumen-card-exacto">Exacto: $0</span>
+            </div>
           </div>
+
           <div class="resultado-acciones-final">
             <button type="button" class="btn-primary btn-accion-agregar">+ Agregar a la factura</button>
             <button type="button" class="btn-excel btn-accion-excel">Exportar costos</button>
@@ -105,7 +124,7 @@
         <div class="section-head">
           <div>
             <h2>Factura (<span id="factura-contador">0</span>)</h2>
-            <p class="hint">Agrega varios cálculos distintos o la misma ventana con diferentes medidas.</p>
+            <p class="hint">Puedes mezclar ventanas, puertas y divisiones con diferentes medidas en la misma factura.</p>
           </div>
           <button type="button" id="btn-vaciar-factura" class="btn-danger hidden">Vaciar lista</button>
         </div>
@@ -146,12 +165,18 @@
     <!-- VISTA ADMINISTRAR (SOLO PARA TI) -->
     <section id="view-admin" class="view">
       <div class="subtabs">
-        <button class="subtab active" data-subview="formulas">Mis Ventanas (Fórmulas)</button>
+        <button class="subtab active" data-subview="formulas">Fórmulas (Categorías)</button>
         <button class="subtab" data-subview="precios">Precios (Materiales)</button>
       </div>
 
       <!-- SUBVISTA: FÓRMULAS -->
       <div id="subview-formulas" class="subview active">
+        <div class="cat-tabs" id="admin-cat-tabs">
+          <button type="button" class="cat-tab active" data-admin-cat="ventanas">Ventanas</button>
+          <button type="button" class="cat-tab" data-admin-cat="puertas">Puertas</button>
+          <button type="button" class="cat-tab" data-admin-cat="divisiones">Divisiones</button>
+        </div>
+
         <div class="card">
           <div class="section-head">
             <h2 id="titulo-form-formula">Crear nueva ventana</h2>
@@ -160,9 +185,19 @@
 
           <form id="form-formula">
             <input type="hidden" id="formula-id" />
-            <div class="field">
-              <label for="formula-nombre">Nombre de la ventana</label>
-              <input id="formula-nombre" type="text" placeholder="Ej: ventana 5020" required />
+            <div class="grid-2">
+              <div class="field">
+                <label for="formula-categoria">Categoría</label>
+                <select id="formula-categoria" required>
+                  <option value="ventanas">Ventanas</option>
+                  <option value="puertas">Puertas</option>
+                  <option value="divisiones">Divisiones</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="formula-nombre">Nombre</label>
+                <input id="formula-nombre" type="text" placeholder="Ej: ventana 5020" required />
+              </div>
             </div>
 
             <div class="field">
@@ -202,12 +237,12 @@
               <div id="preview-salida" class="hint">Escribe tu fórmula para ver el cálculo en vivo.</div>
             </div>
 
-            <button type="submit" class="btn-primary">Guardar ventana</button>
+            <button type="submit" id="btn-guardar-formula" class="btn-primary">Guardar ventana</button>
           </form>
         </div>
 
         <div class="card">
-          <h3>Ventanas guardadas</h3>
+          <h3 id="titulo-lista-formulas">Ventanas guardadas</h3>
           <ul id="lista-ventanas-admin" class="list"></ul>
         </div>
       </div>
@@ -325,6 +360,6 @@
   <section id="factura-imprimible" class="print-only"></section>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="js/ejemplo.js?v=14"></script>
+  <script src="js/ejemplo.js?v=17"></script>
 </body>
 </html>

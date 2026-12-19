@@ -5,12 +5,122 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const FUNCIONES_MATH = new Set(['round', 'ceil', 'floor', 'abs', 'sqrt', 'min', 'max', 'subir10', 'c10']);
 
+// ==========================================
+// CONFIGURACIÓN INDEPENDIENTE POR CATEGORÍA
+// (Cada categoría tiene sus propios textos, formato y cálculo
+// para poder personalizarlas por separado más adelante)
+// ==========================================
+function formatearNombreBase(nombreBase, colorSel, cp) {
+  const base = String(nombreBase || '').trim();
+  const palabraPuerta = cp === 1 ? 'puerta' : 'puertas';
+  if (/\{tp\}|\{cp\}/i.test(base)) {
+    return base
+      .replace(/\{tp\}/gi, colorSel)
+      .replace(/\{cp\}/gi, String(cp));
+  }
+  return `${base} ${colorSel} ${cp} ${palabraPuerta}`;
+}
+
+const CATEGORIAS = {
+  ventanas: {
+    id: 'ventanas',
+    plural: 'Ventanas',
+    singular: 'ventana',
+    tituloPaso1: '1. Escoge el tipo de ventana',
+    tituloCrear: 'Crear nueva ventana',
+    botonGuardar: 'Guardar ventana',
+    tituloGuardadas: 'Ventanas guardadas',
+    placeholderNombre: 'Ej: ventana 5020',
+    labelCp: 'Cantidad de puertas — cp',
+    defaultCp: '2',
+    formatearNombre(nombreBase, colorSel, cp) {
+      return formatearNombreBase(nombreBase, colorSel, cp);
+    },
+    calcular(formulaTexto, ancho, alto, opciones) {
+      return calcularDesdeTexto(formulaTexto, ancho, alto, opciones);
+    }
+  },
+  puertas: {
+    id: 'puertas',
+    plural: 'Puertas',
+    singular: 'puerta',
+    tituloPaso1: '1. Escoge el tipo de puerta',
+    tituloCrear: 'Crear nueva puerta',
+    botonGuardar: 'Guardar puerta',
+    tituloGuardadas: 'Puertas guardadas',
+    placeholderNombre: 'Ej: puerta aluminio',
+    labelCp: 'Cantidad de puertas — cp',
+    defaultCp: '2',
+    formatearNombre(nombreBase, colorSel, cp) {
+      return formatearNombreBase(nombreBase, colorSel, cp);
+    },
+    calcular(formulaTexto, ancho, alto, opciones) {
+      return calcularDesdeTexto(formulaTexto, ancho, alto, opciones);
+    }
+  },
+  divisiones: {
+    id: 'divisiones',
+    plural: 'Divisiones',
+    singular: 'división',
+    tituloPaso1: '1. Escoge el tipo de división',
+    tituloCrear: 'Crear nueva división',
+    botonGuardar: 'Guardar división',
+    tituloGuardadas: 'Divisiones guardadas',
+    placeholderNombre: 'Ej: división baño',
+    labelCp: 'Cantidad de puertas — cp',
+    defaultCp: '2',
+    formatearNombre(nombreBase, colorSel, cp) {
+      return formatearNombreBase(nombreBase, colorSel, cp);
+    },
+    calcular(formulaTexto, ancho, alto, opciones) {
+      return calcularDesdeTexto(formulaTexto, ancho, alto, opciones);
+    }
+  }
+};
+
+function crearEstadoInicialCategoria(catId) {
+  return {
+    plantilla: null,
+    ancho: '',
+    alto: '',
+    cp: CATEGORIAS[catId].defaultCp,
+    color: 'blanco',
+    laminaId: '',
+    manoObra: '',
+    ultimaCotizacion: null
+  };
+}
+
+const estadoPorCategoria = {
+  ventanas: crearEstadoInicialCategoria('ventanas'),
+  puertas: crearEstadoInicialCategoria('puertas'),
+  divisiones: crearEstadoInicialCategoria('divisiones')
+};
+
+let categoriaCotizar = 'ventanas';
+let categoriaAdmin = 'ventanas';
+
 let elementosCache = [];
 let plantillasCache = [];
-let ventanaSeleccionada = null;
-let ultimaCotizacion = null;
 let itemsFactura = [];
 let facturaUid = 1;
+
+function configCat(catId) {
+  return CATEGORIAS[catId] || CATEGORIAS.ventanas;
+}
+
+function estadoActual() {
+  return estadoPorCategoria[categoriaCotizar];
+}
+
+function categoriaDe(plantilla) {
+  const c = String(plantilla?.categoria || 'ventanas').trim().toLowerCase();
+  return CATEGORIAS[c] ? c : 'ventanas';
+}
+
+function plantillasDeCategoria(catId) {
+  return plantillasCache.filter(p => categoriaDe(p) === catId);
+}
 
 // --- Utilidades ---
 function toast(msg) {
@@ -71,6 +181,31 @@ function modoElemento(el) {
   return 'und';
 }
 
+function ordenarElementos(lista) {
+  const minIdPorCodigo = new Map();
+  for (const el of lista) {
+    const cod = codigoDe(el);
+    const id = Number(el.id || 0);
+    if (!minIdPorCodigo.has(cod) || id < minIdPorCodigo.get(cod)) {
+      minIdPorCodigo.set(cod, id);
+    }
+  }
+
+  const ordenColor = { blanco: 0, negro: 1, unicolor: 2 };
+
+  return [...lista].sort((a, b) => {
+    const grpA = minIdPorCodigo.get(codigoDe(a)) ?? 0;
+    const grpB = minIdPorCodigo.get(codigoDe(b)) ?? 0;
+    if (grpA !== grpB) return grpA - grpB;
+
+    const colA = ordenColor[colorDe(a)] ?? 3;
+    const colB = ordenColor[colorDe(b)] ?? 3;
+    if (colA !== colB) return colA - colB;
+
+    return Number(a.id || 0) - Number(b.id || 0);
+  });
+}
+
 function obtenerLaminas() {
   return elementosCache.filter(el => modoElemento(el) === 'cm2');
 }
@@ -92,21 +227,19 @@ function leerEnteroPuertas(inputId) {
   return Number.isFinite(n) && n >= 1 ? n : 1;
 }
 
-function formatearNombreVentana(nombreBase, colorSel, cp) {
-  const base = String(nombreBase || '').trim();
-  const palabraPuerta = cp === 1 ? 'puerta' : 'puertas';
-  if (/\{tp\}|\{cp\}/i.test(base)) {
-    return base
-      .replace(/\{tp\}/gi, colorSel)
-      .replace(/\{cp\}/gi, String(cp));
-  }
-  return `${base} ${colorSel} ${cp} ${palabraPuerta}`;
-}
-
+// Redondeo cada 10 cm para materiales cm² / lam
 function subir10(val) {
   const n = Number(val);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.ceil(Number((n / 10).toFixed(6))) * 10;
+}
+
+// Regla para materiales por cm:
+// >0 a 40 -> 50 | 41 a 90 -> 100 | 91 a 140 -> 150 | 141 a 190 -> 200 ...
+function redondearCm50(cm) {
+  const n = Number(cm);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.ceil(Number(((n + 10) / 50).toFixed(6))) * 50;
 }
 
 function formatearDimensionesCm2(lados, cm2) {
@@ -418,25 +551,51 @@ function evaluarMultiplicadorBloque(rawMult, numLinea, ctx) {
   }
 }
 
+function resumirItems(items) {
+  let total = 0;
+  let totalExacto = 0;
+  let totalLam = 0;
+  let totalLamExacto = 0;
+
+  for (const it of items) {
+    total += it.subtotal;
+    totalExacto += it.subtotalExacto;
+    if (it.codigo === 'lam') {
+      totalLam += it.subtotal;
+      totalLamExacto += it.subtotalExacto;
+    }
+  }
+
+  return { total, totalExacto, totalLam, totalLamExacto };
+}
+
 function aplicarMultiplicadorBloque(bloque, mult) {
-  if (mult === 1) return { items: bloque.items, total: bloque.total };
+  if (mult === 1) {
+    return {
+      items: bloque.items,
+      ...resumirItems(bloque.items)
+    };
+  }
 
   const items = bloque.items.map(it => {
-    const subtotal = it.subtotal * mult;
+    const subtotalExacto = it.subtotalExacto * mult;
+
     if (it.modo === 'cm') {
-      const cm = it.cm * mult;
+      const cmExacto = it.cmExacto * mult;
+      const cm = redondearCm50(cmExacto);
+      const subtotal = subtotalExacto + (cm - cmExacto) * it.valorBase;
       const und = cm > 0 && it.baseCm > 0 ? Math.ceil(cm / it.baseCm) : 0;
-      return { ...it, cm, und, subtotal };
+      return { ...it, cmExacto, cm, und, subtotalExacto, subtotal };
     }
     if (it.modo === 'cm2') {
-      return { ...it, cm2: it.cm2 * mult, subtotal };
+      return { ...it, cm2: it.cm2 * mult, subtotalExacto, subtotal: it.subtotal * mult };
     }
-    return { ...it, und: it.und * mult, subtotal };
+    return { ...it, und: it.und * mult, subtotalExacto, subtotal: it.subtotal * mult };
   });
 
   return {
     items,
-    total: bloque.total * mult
+    ...resumirItems(items)
   };
 }
 
@@ -535,23 +694,28 @@ function evaluarLinea(raw, numLinea, ctx) {
     return fn(...baseValues, fnSubir10, fnSubir10, valMat);
   };
 
-  let subtotal, cantidad;
+  let subtotalExacto, cantidad;
   try {
-    subtotal = evaluar(valorBase, true);
+    subtotalExacto = evaluar(valorBase, true);
     const cantCalc = evaluar(1, false) - evaluar(0, false);
-    cantidad = Number.isFinite(cantCalc) ? cantCalc : (valorBase ? subtotal / valorBase : 0);
+    cantidad = Number.isFinite(cantCalc) ? cantCalc : (valorBase ? subtotalExacto / valorBase : 0);
   } catch {
     return { error: `Línea ${numLinea}: error al calcular "${raw}".` };
   }
 
-  if (typeof subtotal !== 'number' || Number.isNaN(subtotal) || !Number.isFinite(subtotal)) {
+  if (typeof subtotalExacto !== 'number' || Number.isNaN(subtotalExacto) || !Number.isFinite(subtotalExacto)) {
     return { error: `Línea ${numLinea}: "${raw}" no devolvió un número válido.` };
   }
 
-  const cm = modo === 'cm' ? cantidad : 0;
+  const cmExacto = modo === 'cm' ? cantidad : 0;
+  const cm = modo === 'cm' ? redondearCm50(cmExacto) : 0;
   const cm2 = modo === 'cm2' ? cantidad : 0;
+  const subtotal = modo === 'cm'
+    ? subtotalExacto + (cm - cmExacto) * valorBase
+    : subtotalExacto;
+
   const und = modo === 'cm'
-    ? (cantidad > 0 ? Math.ceil(cantidad / baseCm) : 0)
+    ? (cm > 0 ? Math.ceil(cm / baseCm) : 0)
     : (modo === 'cm2' ? null : cantidad);
 
   return {
@@ -562,21 +726,22 @@ function evaluarLinea(raw, numLinea, ctx) {
       modo,
       baseCm,
       esPorCm: modo === 'cm',
+      cmExacto,
       cm,
       cm2,
       lados: modo === 'cm2' ? ladosRedondeados : [],
       und,
       valorBase,
+      subtotalExacto,
       subtotal
     }
   };
 }
 
-// Evalúa un bloque de texto (varias líneas o separadas por ";") y devuelve sus items y total
+// Evalúa un bloque de texto (varias líneas o separadas por ";") y devuelve sus items y totales
 function evaluarBloque(textoBloque, lineaInicial, ctx) {
   const lineas = String(textoBloque || '').split('\n');
   const items = [];
-  let total = 0;
 
   for (let i = 0; i < lineas.length; i++) {
     const numLinea = lineaInicial + i;
@@ -590,11 +755,13 @@ function evaluarBloque(textoBloque, lineaInicial, ctx) {
       if (res.error) return { error: res.error };
 
       items.push(res.item);
-      total += res.item.subtotal;
     }
   }
 
-  return { items, total };
+  return {
+    items,
+    ...resumirItems(items)
+  };
 }
 
 // --- MOTOR CON SECCIONES DINÁMICAS: Nombre { calculos } multiplicador ---
@@ -623,13 +790,40 @@ function calcularDesdeTexto(formulaTexto, ancho, alto, opciones = {}) {
     if (bloque.error) return { error: bloque.error };
     if (!bloque.items.length) return { error: 'Escribe al menos una línea con un material.' };
     return {
-      secciones: [{ nombre: null, multiplicador: 1, items: bloque.items, total: bloque.total }],
-      total: bloque.total
+      secciones: [{
+        nombre: null,
+        multiplicador: 1,
+        items: bloque.items,
+        total: bloque.total,
+        totalExacto: bloque.totalExacto
+      }],
+      total: bloque.total,
+      totalExacto: bloque.totalExacto,
+      totalLam: bloque.totalLam,
+      totalSinLam: bloque.total - bloque.totalLam,
+      totalSinLamExacto: bloque.totalExacto - bloque.totalLamExacto
     };
   }
 
   const secciones = [];
   let totalGeneral = 0;
+  let totalGeneralExacto = 0;
+  let totalGeneralLam = 0;
+  let totalGeneralLamExacto = 0;
+
+  const agregarSeccion = (nombre, multiplicador, items, resumen) => {
+    secciones.push({
+      nombre,
+      multiplicador,
+      items,
+      total: resumen.total,
+      totalExacto: resumen.totalExacto
+    });
+    totalGeneral += resumen.total;
+    totalGeneralExacto += resumen.totalExacto;
+    totalGeneralLam += resumen.totalLam;
+    totalGeneralLamExacto += resumen.totalLamExacto;
+  };
 
   let enBloque = false;
   let nombreSeccion = '';
@@ -660,15 +854,12 @@ function calcularDesdeTexto(formulaTexto, ancho, alto, opciones = {}) {
       if (noVacias.length > 1) {
         const sueltas = noVacias.slice(0, -1);
         const itemsSueltos = [];
-        let totalSueltos = 0;
         for (const s of sueltas) {
           const res = evaluarLinea(s.texto, s.numLinea, ctx);
           if (res.error) return { error: res.error };
           itemsSueltos.push(res.item);
-          totalSueltos += res.item.subtotal;
         }
-        secciones.push({ nombre: 'General', multiplicador: 1, items: itemsSueltos, total: totalSueltos });
-        totalGeneral += totalSueltos;
+        agregarSeccion('General', 1, itemsSueltos, resumirItems(itemsSueltos));
       }
 
       nombreSeccion = noVacias[noVacias.length - 1].texto.replace(/:+$/, '').trim();
@@ -710,14 +901,7 @@ function calcularDesdeTexto(formulaTexto, ancho, alto, opciones = {}) {
       if (resMult.error) return { error: resMult.error };
 
       const bloqueFinal = aplicarMultiplicadorBloque(bloque, resMult.valor);
-
-      secciones.push({
-        nombre: nombreSeccion,
-        multiplicador: resMult.valor,
-        items: bloqueFinal.items,
-        total: bloqueFinal.total
-      });
-      totalGeneral += bloqueFinal.total;
+      agregarSeccion(nombreSeccion, resMult.valor, bloqueFinal.items, bloqueFinal);
 
       enBloque = false;
       nombreSeccion = '';
@@ -736,18 +920,24 @@ function calcularDesdeTexto(formulaTexto, ancho, alto, opciones = {}) {
   const resto = evaluarBloque(buffer, lineaInicioBuffer, ctx);
   if (resto.error) return { error: resto.error };
   if (resto.items.length) {
-    secciones.push({ nombre: 'General', multiplicador: 1, items: resto.items, total: resto.total });
-    totalGeneral += resto.total;
+    agregarSeccion('General', 1, resto.items, resto);
   }
 
   if (!secciones.length) {
     return { error: 'Escribe al menos una sección o línea con un material.' };
   }
 
-  return { secciones, total: totalGeneral };
+  return {
+    secciones,
+    total: totalGeneral,
+    totalExacto: totalGeneralExacto,
+    totalLam: totalGeneralLam,
+    totalSinLam: totalGeneral - totalGeneralLam,
+    totalSinLamExacto: totalGeneralExacto - totalGeneralLamExacto
+  };
 }
 
-// --- Navegación ---
+// --- Navegación principal ---
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
@@ -766,30 +956,105 @@ document.querySelectorAll('.subtab').forEach(btn => {
   });
 });
 
-function ordenarElementos(lista) {
-  const minIdPorCodigo = new Map();
-  for (const el of lista) {
-    const cod = codigoDe(el);
-    const id = Number(el.id || 0);
-    if (!minIdPorCodigo.has(cod) || id < minIdPorCodigo.get(cod)) {
-      minIdPorCodigo.set(cod, id);
+// --- Cambio de categoría en COTIZAR (mantiene estado independiente por categoría) ---
+function guardarInputsEnEstado(catId) {
+  const est = estadoPorCategoria[catId];
+  est.ancho = document.getElementById('in-ancho').value;
+  est.alto = document.getElementById('in-alto').value;
+  est.cp = document.getElementById('in-puertas').value;
+  est.color = document.getElementById('in-color').value || 'blanco';
+  est.laminaId = document.getElementById('in-lamina').value || '';
+  est.manoObra = document.getElementById('in-mano-obra').value;
+}
+
+function restaurarInputsDesdeEstado(catId) {
+  const est = estadoPorCategoria[catId];
+  const cfg = configCat(catId);
+
+  document.getElementById('titulo-paso-1').textContent = cfg.tituloPaso1;
+  document.getElementById('label-in-puertas').textContent = cfg.labelCp;
+
+  document.getElementById('in-ancho').value = est.ancho;
+  document.getElementById('in-alto').value = est.alto;
+  document.getElementById('in-puertas').value = est.cp || cfg.defaultCp;
+  document.getElementById('in-color').value = est.color || 'blanco';
+  setManoObraValor(est.manoObra || '');
+
+  const selLam = document.getElementById('in-lamina');
+  const laminas = obtenerLaminas();
+  if (laminas.length) {
+    if (est.laminaId && laminas.some(l => String(l.id) === String(est.laminaId))) {
+      selLam.value = String(est.laminaId);
+    } else {
+      selLam.value = String(laminas[0].id);
+      est.laminaId = selLam.value;
     }
   }
-
-  const ordenColor = { blanco: 0, negro: 1, unicolor: 2 };
-
-  return [...lista].sort((a, b) => {
-    const grpA = minIdPorCodigo.get(codigoDe(a)) ?? 0;
-    const grpB = minIdPorCodigo.get(codigoDe(b)) ?? 0;
-    if (grpA !== grpB) return grpA - grpB;
-
-    const colA = ordenColor[colorDe(a)] ?? 3;
-    const colB = ordenColor[colorDe(b)] ?? 3;
-    if (colA !== colB) return colA - colB;
-
-    return Number(a.id || 0) - Number(b.id || 0);
-  });
 }
+
+function cambiarCategoriaCotizar(nuevaCat) {
+  if (!CATEGORIAS[nuevaCat]) return;
+  guardarInputsEnEstado(categoriaCotizar);
+  categoriaCotizar = nuevaCat;
+
+  document.querySelectorAll('#cotizar-cat-tabs .cat-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.cat === categoriaCotizar);
+  });
+
+  restaurarInputsDesdeEstado(categoriaCotizar);
+  renderGridPlantillas();
+
+  const est = estadoActual();
+  if (est.plantilla) {
+    document.getElementById('panel-medidas').classList.remove('hidden');
+  } else {
+    document.getElementById('panel-medidas').classList.add('hidden');
+  }
+
+  recalcularCotizacion();
+}
+
+document.querySelectorAll('#cotizar-cat-tabs .cat-tab').forEach(btn => {
+  btn.addEventListener('click', () => cambiarCategoriaCotizar(btn.dataset.cat));
+});
+
+// --- Cambio de categoría en ADMINISTRAR → FÓRMULAS ---
+function actualizarTextosAdminCategoria() {
+  const cfg = configCat(categoriaAdmin);
+  const editando = Boolean(document.getElementById('formula-id').value);
+
+  document.getElementById('titulo-lista-formulas').textContent = `${cfg.tituloGuardadas}`;
+  document.getElementById('formula-nombre').placeholder = cfg.placeholderNombre;
+  document.getElementById('btn-guardar-formula').textContent = cfg.botonGuardar;
+
+  if (!editando) {
+    document.getElementById('titulo-form-formula').textContent = cfg.tituloCrear;
+    document.getElementById('formula-categoria').value = categoriaAdmin;
+  }
+}
+
+function cambiarCategoriaAdmin(nuevaCat) {
+  if (!CATEGORIAS[nuevaCat]) return;
+  categoriaAdmin = nuevaCat;
+
+  document.querySelectorAll('#admin-cat-tabs .cat-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.adminCat === categoriaAdmin);
+  });
+
+  actualizarTextosAdminCategoria();
+  renderListaVentanasAdmin();
+}
+
+document.querySelectorAll('#admin-cat-tabs .cat-tab').forEach(btn => {
+  btn.addEventListener('click', () => cambiarCategoriaAdmin(btn.dataset.adminCat));
+});
+
+document.getElementById('formula-categoria').addEventListener('change', e => {
+  const cat = e.target.value;
+  if (CATEGORIAS[cat] && !document.getElementById('formula-id').value) {
+    cambiarCategoriaAdmin(cat);
+  }
+});
 
 // --- Carga desde Supabase ---
 async function cargarTodo() {
@@ -799,20 +1064,29 @@ async function cargarTodo() {
   ]);
 
   if (resEl.error) toast('Error cargando precios: ' + resEl.error.message);
-  if (resPl.error) toast('Error cargando ventanas: ' + resPl.error.message);
+  if (resPl.error) toast('Error cargando fórmulas: ' + resPl.error.message);
 
   elementosCache = ordenarElementos(resEl.data || []);
   plantillasCache = resPl.data || [];
 
-  if (ventanaSeleccionada) {
-    ventanaSeleccionada = plantillasCache.find(p => p.id === ventanaSeleccionada.id) || null;
-  }
+  Object.keys(estadoPorCategoria).forEach(catId => {
+    const est = estadoPorCategoria[catId];
+    if (est.plantilla) {
+      const actualizada = plantillasCache.find(
+        p => p.id === est.plantilla.id && categoriaDe(p) === catId
+      );
+      est.plantilla = actualizada || null;
+      if (!est.plantilla) est.ultimaCotizacion = null;
+    }
+  });
 
   renderSelectoresLamina();
-  renderGridVentanas();
+  restaurarInputsDesdeEstado(categoriaCotizar);
+  renderGridPlantillas();
   renderTablaElementos();
   renderTablaPreciosRapidos();
   renderChipsCodigos();
+  actualizarTextosAdminCategoria();
   renderListaVentanasAdmin();
   actualizarPreviewFormula();
   recalcularCotizacion();
@@ -848,29 +1122,37 @@ function renderSelectoresLamina() {
 }
 
 // ==========================================
-// VISTA 1: COTIZAR (PARA TUS PADRES)
+// VISTA 1: COTIZAR (VENTANAS / PUERTAS / DIVISIONES)
 // ==========================================
 function actualizarTituloVentanaActiva() {
-  if (!ventanaSeleccionada) return;
+  const est = estadoActual();
+  if (!est.plantilla) return;
+  const cfg = configCat(categoriaCotizar);
   const cp = leerEnteroPuertas('in-puertas');
   const colorSel = document.getElementById('in-color').value || 'blanco';
-  const nombreDinamico = formatearNombreVentana(ventanaSeleccionada.nombre, colorSel, cp);
+  const nombreDinamico = cfg.formatearNombre(est.plantilla.nombre, colorSel, cp);
   document.getElementById('titulo-ventana-activa').textContent =
     `2. Medidas para ${nombreDinamico} (en cm)`;
 }
 
-function renderGridVentanas() {
+function renderGridPlantillas() {
   const grid = document.getElementById('grid-ventanas');
-  if (!plantillasCache.length) {
-    grid.innerHTML = '<p class="hint">Aún no hay ventanas creadas. Ve a <strong>Administrar</strong> para crear la primera.</p>';
+  const cfg = configCat(categoriaCotizar);
+  const est = estadoActual();
+  const listaCat = plantillasDeCategoria(categoriaCotizar);
+
+  document.getElementById('titulo-paso-1').textContent = cfg.tituloPaso1;
+
+  if (!listaCat.length) {
+    grid.innerHTML = `<p class="hint">Aún no hay ${cfg.plural.toLowerCase()} creadas. Ve a <strong>Administrar → Fórmulas</strong> para crear la primera.</p>`;
     document.getElementById('panel-medidas').classList.add('hidden');
     document.getElementById('panel-resultado').classList.add('hidden');
     return;
   }
 
-  grid.innerHTML = plantillasCache
+  grid.innerHTML = listaCat
     .map(p => {
-      const active = ventanaSeleccionada && ventanaSeleccionada.id === p.id ? 'selected' : '';
+      const active = est.plantilla && est.plantilla.id === p.id ? 'selected' : '';
       return `<button type="button" class="ventana-btn ${active}" data-ventana-id="${p.id}">${escapeHtml(p.nombre)}</button>`;
     })
     .join('');
@@ -878,12 +1160,13 @@ function renderGridVentanas() {
   grid.querySelectorAll('[data-ventana-id]').forEach(btn => {
     btn.addEventListener('click', () => {
       const id = Number(btn.dataset.ventanaId);
-      const cambioVentana = !ventanaSeleccionada || ventanaSeleccionada.id !== id;
-      ventanaSeleccionada = plantillasCache.find(p => p.id === id) || null;
-      if (cambioVentana) {
+      const cambio = !est.plantilla || est.plantilla.id !== id;
+      est.plantilla = listaCat.find(p => p.id === id) || null;
+      if (cambio) {
+        est.manoObra = '';
         setManoObraValor('');
       }
-      renderGridVentanas();
+      renderGridPlantillas();
       actualizarTituloVentanaActiva();
       document.getElementById('panel-medidas').classList.remove('hidden');
       document.getElementById('in-ancho').focus();
@@ -893,7 +1176,10 @@ function renderGridVentanas() {
 }
 
 function textoMedidaItem(it) {
-  if (it.modo === 'cm') return `${Number(it.cm.toFixed(2))} cm`;
+  if (it.modo === 'cm') {
+    if (it.cmExacto <= 0) return '0 cm';
+    return `<strong>${Number(it.cm.toFixed(2))} cm</strong><div class="medida-sub">Exacto: ${Number(it.cmExacto.toFixed(2))} cm</div>`;
+  }
   if (it.modo === 'cm2') {
     const dim = formatearDimensionesCm2(it.lados, it.cm2);
     const areaTxt = `${Number(it.cm2.toFixed(2)).toLocaleString('es-CO')} cm²`;
@@ -902,6 +1188,13 @@ function textoMedidaItem(it) {
       : `<strong>${dim}</strong><div class="medida-sub">${areaTxt}</div>`;
   }
   return '—';
+}
+
+function textoValorItem(it) {
+  if (it.modo === 'cm' && it.cmExacto > 0) {
+    return `<strong>${money(it.subtotal)}</strong><div class="medida-sub">Exacto: ${money(it.subtotalExacto)}</div>`;
+  }
+  return `<strong>${money(it.subtotal)}</strong>`;
 }
 
 function textoUnidadItem(it) {
@@ -918,6 +1211,8 @@ function tituloSeccionTexto(sec, prefijo = 'Desglose ') {
 }
 
 function recalcularCotizacion() {
+  const est = estadoActual();
+  const cfg = configCat(categoriaCotizar);
   const panelRes = document.getElementById('panel-resultado');
   const contSecciones = document.getElementById('resultado-secciones');
   const boxManoObraTop = document.getElementById('box-mano-obra-top');
@@ -925,8 +1220,10 @@ function recalcularCotizacion() {
   const btnsExcel = document.querySelectorAll('.btn-accion-excel');
   const btnsAgregar = document.querySelectorAll('.btn-accion-agregar');
 
-  if (!ventanaSeleccionada) {
-    ultimaCotizacion = null;
+  guardarInputsEnEstado(categoriaCotizar);
+
+  if (!est.plantilla) {
+    est.ultimaCotizacion = null;
     panelRes.classList.add('hidden');
     return;
   }
@@ -937,7 +1234,7 @@ function recalcularCotizacion() {
   const alto = Number(document.getElementById('in-alto').value);
 
   if (!ancho && !alto) {
-    ultimaCotizacion = null;
+    est.ultimaCotizacion = null;
     panelRes.classList.add('hidden');
     return;
   }
@@ -945,18 +1242,20 @@ function recalcularCotizacion() {
   const cp = leerEnteroPuertas('in-puertas');
   const colorSel = document.getElementById('in-color').value || 'blanco';
   const laminaSel = obtenerLaminaPorId(document.getElementById('in-lamina')?.value);
-  const usaLam = formulaUsaLam(ventanaSeleccionada.formula_texto);
-  const nombreDinamico = formatearNombreVentana(ventanaSeleccionada.nombre, colorSel, cp);
+  const usaLam = formulaUsaLam(est.plantilla.formula_texto);
+  const nombreDinamico = cfg.formatearNombre(est.plantilla.nombre, colorSel, cp);
 
-  const res = calcularDesdeTexto(ventanaSeleccionada.formula_texto, ancho, alto, {
+  const res = cfg.calcular(est.plantilla.formula_texto, ancho, alto, {
     cp,
     colorSel,
     laminaSel
   });
 
   if (res.error) {
-    ultimaCotizacion = null;
+    est.ultimaCotizacion = null;
     document.getElementById('resultado-total').textContent = 'Error';
+    document.getElementById('resultado-total-exacto').textContent = '';
+    document.getElementById('resultado-total-sin-lam').textContent = '';
     document.getElementById('subtitulo-resultado').textContent = res.error;
     contSecciones.innerHTML = '';
     boxManoObraTop.classList.add('hidden');
@@ -969,16 +1268,31 @@ function recalcularCotizacion() {
 
   const manoObraRaw = Number(document.getElementById('in-mano-obra').value || 0);
   const manoObra = Number.isFinite(manoObraRaw) && manoObraRaw > 0 ? manoObraRaw : 0;
+
   const totalMateriales = res.total;
+  const totalMaterialesExacto = res.totalExacto;
+  const totalMaterialesSinLam = res.totalSinLam;
+  const totalMaterialesSinLamExacto = res.totalSinLamExacto;
+
   const totalVenta = totalMateriales + manoObra;
+  const totalVentaExacto = totalMaterialesExacto + manoObra;
+  const totalVentaSinLam = totalMaterialesSinLam + manoObra;
+  const totalVentaSinLamExacto = totalMaterialesSinLamExacto + manoObra;
+
   const laminaNombre = usaLam && laminaSel ? laminaSel.nombre : '';
 
   document.getElementById('subtitulo-resultado').textContent =
     `${nombreDinamico}${laminaNombre ? ` · ${laminaNombre}` : ''} · ${ancho || 0} cm × ${alto || 0} cm`;
-  document.getElementById('resultado-total').textContent = money(totalVenta);
-  document.getElementById('resultado-total-venta').textContent = money(totalVenta);
 
-  const tieneSeccionesNombradas = res.secciones.some(s => s.nombre);
+  document.getElementById('resultado-total').textContent = money(totalVenta);
+  document.getElementById('resultado-total-exacto').textContent = `Exacto: ${money(totalVentaExacto)}`;
+  document.getElementById('resultado-total-sin-lam').textContent =
+    `Sin lam: ${money(totalVentaSinLam)} (Exacto: ${money(totalVentaSinLamExacto)})`;
+
+  document.getElementById('resultado-total-venta').textContent = money(totalVenta);
+  document.getElementById('resultado-total-venta-exacto').textContent = `Exacto: ${money(totalVentaExacto)}`;
+  document.getElementById('resultado-total-venta-sin-lam').textContent = money(totalVentaSinLam);
+  document.getElementById('resultado-total-venta-sin-lam-exacto').textContent = `Exacto: ${money(totalVentaSinLamExacto)}`;
 
   const htmlSecciones = res.secciones
     .map(sec => {
@@ -996,7 +1310,7 @@ function recalcularCotizacion() {
             <td><strong>${escapeHtml(it.nombre)}</strong></td>
             <td>${textoMedidaItem(it)}</td>
             <td>${textoUnidadItem(it)}</td>
-            <td><strong>${money(it.subtotal)}</strong></td>
+            <td>${textoValorItem(it)}</td>
           </tr>`
         )
         .join('');
@@ -1018,7 +1332,10 @@ function recalcularCotizacion() {
               <tfoot>
                 <tr>
                   <td colspan="3"><strong>${escapeHtml(etiquetaTotal)}</strong></td>
-                  <td><strong>${money(sec.total)}</strong></td>
+                  <td>
+                    <strong>${money(sec.total)}</strong>
+                    <div class="medida-sub">Exacto: ${money(sec.totalExacto)}</div>
+                  </td>
                 </tr>
               </tfoot>
             </table>
@@ -1027,14 +1344,25 @@ function recalcularCotizacion() {
     })
     .join('');
 
-  const htmlTotalMateriales = tieneSeccionesNombradas
-    ? `<div class="total-general-bar"><span>TOTAL MATERIALES</span><strong>${money(totalMateriales)}</strong></div>`
-    : '';
+  const htmlTotalMateriales = `
+    <div class="resumen-totales-grid">
+      <div class="total-materiales-card">
+        <span class="resumen-card-label">TOTAL MATERIALES (CON LAM)</span>
+        <strong class="resumen-card-valor">${money(totalMateriales)}</strong>
+        <span class="resumen-card-exacto">Exacto: ${money(totalMaterialesExacto)}</span>
+      </div>
+      <div class="total-materiales-card">
+        <span class="resumen-card-label">TOTAL MATERIALES (SIN LAM)</span>
+        <strong class="resumen-card-valor">${money(totalMaterialesSinLam)}</strong>
+        <span class="resumen-card-exacto">Exacto: ${money(totalMaterialesSinLamExacto)}</span>
+      </div>
+    </div>`;
 
   contSecciones.innerHTML = htmlSecciones + htmlTotalMateriales;
 
-  ultimaCotizacion = {
-    ventanaBase: ventanaSeleccionada.nombre,
+  est.ultimaCotizacion = {
+    categoria: categoriaCotizar,
+    ventanaBase: est.plantilla.nombre,
     ventana: nombreDinamico,
     colorSel,
     cp,
@@ -1043,8 +1371,14 @@ function recalcularCotizacion() {
     alto: alto || 0,
     secciones: res.secciones,
     totalMateriales,
+    totalMaterialesExacto,
+    totalMaterialesSinLam,
+    totalMaterialesSinLamExacto,
     manoObra,
-    total: totalVenta
+    total: totalVenta,
+    totalExacto: totalVentaExacto,
+    totalSinLam: totalVentaSinLam,
+    totalSinLamExacto: totalVentaSinLamExacto
   };
 
   boxManoObraTop.classList.remove('hidden');
@@ -1069,14 +1403,20 @@ getInputsManoObra().forEach(inp => {
 
 // Exportar costos internos (para ustedes) de una cotización a Excel
 function exportarCotizacionExcel() {
-  if (!ultimaCotizacion) return toast('Primero calcula una cotización');
+  const ultima = estadoActual().ultimaCotizacion;
+  if (!ultima) return toast('Primero calcula una cotización');
   if (typeof XLSX === 'undefined') return toast('No se cargó la librería de Excel');
 
-  const { ventana, colorSel, cp, laminaNombre, ancho, alto, secciones, totalMateriales, manoObra, total } = ultimaCotizacion;
+  const {
+    categoria, ventana, colorSel, cp, laminaNombre, ancho, alto, secciones,
+    totalMateriales, totalMaterialesExacto, totalMaterialesSinLam, totalMaterialesSinLamExacto,
+    manoObra, total, totalExacto, totalSinLam, totalSinLamExacto
+  } = ultima;
   const fecha = hoyISO();
 
   const filas = [
     ['Control interno de costos', ventana],
+    ['Categoría', configCat(categoria).plural],
     ['Color', colorSel],
     ['Puertas', cp],
     ...(laminaNombre ? [['Lámina', laminaNombre]] : []),
@@ -1087,38 +1427,56 @@ function exportarCotizacionExcel() {
 
   for (const sec of secciones) {
     if (sec.nombre) filas.push([tituloSeccionTexto(sec, 'Desglose ')]);
-    filas.push(['Material', 'cm usados', 'Unidades', 'Valor']);
+    filas.push(['Material', 'Medida exacta', 'Medida cobrada', 'Unidades', 'Valor exacto', 'Valor cobrado']);
 
     for (const it of sec.items) {
-      let colMedida = '';
-      if (it.modo === 'cm') colMedida = Number(it.cm.toFixed(2));
-      else if (it.modo === 'cm2') colMedida = formatearDimensionesCm2(it.lados, it.cm2);
+      let colExacta = '';
+      let colCobrada = '';
+
+      if (it.modo === 'cm') {
+        colExacta = Number(it.cmExacto.toFixed(2));
+        colCobrada = Number(it.cm.toFixed(2));
+      } else if (it.modo === 'cm2') {
+        colExacta = formatearDimensionesCm2(it.lados, it.cm2);
+        colCobrada = colExacta;
+      }
 
       const colUnd = it.modo === 'cm2' ? '—' : Number(it.und.toFixed(2));
 
       filas.push([
         it.nombre,
-        colMedida,
+        colExacta,
+        colCobrada,
         colUnd,
+        Math.round(it.subtotalExacto),
         Math.round(it.subtotal)
       ]);
     }
 
-    filas.push([sec.nombre ? tituloSeccionTexto(sec, 'Total ') : 'Subtotal', '', '', Math.round(sec.total)]);
+    filas.push([
+      sec.nombre ? tituloSeccionTexto(sec, 'Total ') : 'Subtotal',
+      '',
+      '',
+      '',
+      Math.round(sec.totalExacto),
+      Math.round(sec.total)
+    ]);
     filas.push([]);
   }
 
-  filas.push(['TOTAL MATERIALES', '', '', Math.round(totalMateriales)]);
-  filas.push(['Mano de obra', '', '', Math.round(manoObra)]);
-  filas.push(['TOTAL VENTA', '', '', Math.round(total)]);
+  filas.push(['TOTAL MATERIALES (con lam)', '', '', '', Math.round(totalMaterialesExacto), Math.round(totalMateriales)]);
+  filas.push(['TOTAL MATERIALES (sin lam)', '', '', '', Math.round(totalMaterialesSinLamExacto), Math.round(totalMaterialesSinLam)]);
+  filas.push(['Mano de obra', '', '', '', Math.round(manoObra), Math.round(manoObra)]);
+  filas.push(['TOTAL VENTA (con lam)', '', '', '', Math.round(totalExacto), Math.round(total)]);
+  filas.push(['TOTAL VENTA (sin lam)', '', '', '', Math.round(totalSinLamExacto), Math.round(totalSinLam)]);
 
   const hoja = XLSX.utils.aoa_to_sheet(filas);
-  hoja['!cols'] = [{ wch: 30 }, { wch: 22 }, { wch: 12 }, { wch: 16 }];
+  hoja['!cols'] = [{ wch: 30 }, { wch: 18 }, { wch: 18 }, { wch: 12 }, { wch: 16 }, { wch: 16 }];
 
   const libro = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(libro, hoja, 'Costos');
 
-  const nombreLimpio = normalizarCodigo(ventana) || 'ventana';
+  const nombreLimpio = normalizarCodigo(ventana) || categoria;
   XLSX.writeFile(libro, `costos_${nombreLimpio}_${ancho}x${alto}.xlsx`);
 }
 
@@ -1137,6 +1495,7 @@ function descripcionItemFactura(item) {
 function clonarCotizacion(cot) {
   return {
     uid: facturaUid++,
+    categoria: cot.categoria || 'ventanas',
     ventana: cot.ventana,
     colorSel: cot.colorSel,
     cp: cot.cp,
@@ -1150,8 +1509,9 @@ function clonarCotizacion(cot) {
 }
 
 function agregarAFactura() {
-  if (!ultimaCotizacion) return toast('Primero calcula una ventana válida');
-  itemsFactura.push(clonarCotizacion(ultimaCotizacion));
+  const ultima = estadoActual().ultimaCotizacion;
+  if (!ultima) return toast('Primero calcula una cotización válida');
+  itemsFactura.push(clonarCotizacion(ultima));
   renderListaFactura();
   toast(`Agregado a la factura (${itemsFactura.length})`);
 }
@@ -1181,7 +1541,7 @@ function renderListaFactura() {
       <li>
         <div>
           <strong>#${idx + 1} · ${escapeHtml(descripcionItemFactura(item))}</strong>
-          <div class="hint">${item.ancho} cm × ${item.alto} cm</div>
+          <div class="hint">${configCat(item.categoria).plural} · ${item.ancho} cm × ${item.alto} cm</div>
         </div>
         <div class="factura-item-derecha">
           <strong>${money(item.total)}</strong>
@@ -1202,14 +1562,15 @@ function renderListaFactura() {
 
 function obtenerItemsParaEmitir() {
   if (itemsFactura.length > 0) return itemsFactura;
-  if (ultimaCotizacion) return [clonarCotizacion(ultimaCotizacion)];
+  const ultima = estadoActual().ultimaCotizacion;
+  if (ultima) return [clonarCotizacion(ultima)];
   return [];
 }
 
 function abrirModalFactura() {
   const lista = obtenerItemsParaEmitir();
   if (!lista.length) {
-    return toast('Calcula o agrega al menos una ventana antes de emitir la factura.');
+    return toast('Calcula o agrega al menos un ítem antes de emitir la factura.');
   }
 
   const total = lista.reduce((acc, it) => acc + it.total, 0);
@@ -1474,7 +1835,7 @@ function renderTablaPreciosRapidos() {
 }
 
 // ==========================================
-// VISTA 2A: FÓRMULAS / VENTANAS (ADMIN)
+// VISTA 2A: FÓRMULAS POR CATEGORÍA (ADMIN)
 // ==========================================
 function renderChipsCodigos() {
   const cont = document.getElementById('chips-codigos');
@@ -1517,6 +1878,8 @@ function renderChipsCodigos() {
 
 function actualizarPreviewFormula() {
   const texto = document.getElementById('formula-texto').value;
+  const catSel = document.getElementById('formula-categoria').value || categoriaAdmin;
+  const cfg = configCat(catSel);
   const ancho = Number(document.getElementById('test-ancho').value || 0);
   const alto = Number(document.getElementById('test-alto').value || 0);
   const cp = leerEnteroPuertas('test-puertas');
@@ -1529,7 +1892,7 @@ function actualizarPreviewFormula() {
     return;
   }
 
-  const res = calcularDesdeTexto(texto, ancho, alto, {
+  const res = cfg.calcular(texto, ancho, alto, {
     cp,
     colorSel,
     laminaSel: laminaTest
@@ -1544,8 +1907,13 @@ function actualizarPreviewFormula() {
       const filas = sec.items
         .map(it => {
           let detalleCant;
+          let detallePrecio = `<strong>${money(it.subtotal)}</strong>`;
+
           if (it.modo === 'cm') {
-            detalleCant = `${Number(it.cm.toFixed(2))} cm (${it.und} und)`;
+            detalleCant = `${Number(it.cm.toFixed(2))} cm <span class="medida-sub">(exacto: ${Number(it.cmExacto.toFixed(2))} cm)</span> (${it.und} und)`;
+            if (it.cmExacto > 0) {
+              detallePrecio = `<strong>${money(it.subtotal)}</strong> <span class="medida-sub">(exacto: ${money(it.subtotalExacto)})</span>`;
+            }
           } else if (it.modo === 'cm2') {
             const dim = formatearDimensionesCm2(it.lados, it.cm2);
             const areaTxt = `${Number(it.cm2.toFixed(2)).toLocaleString('es-CO')} cm²`;
@@ -1553,7 +1921,7 @@ function actualizarPreviewFormula() {
           } else {
             detalleCant = `${Number(it.und.toFixed(2))} und`;
           }
-          return `<div><code>${it.codigo}</code> (${escapeHtml(it.nombre)}): <strong>${detalleCant}</strong> → <strong>${money(it.subtotal)}</strong></div>`;
+          return `<div><code>${it.codigo}</code> (${escapeHtml(it.nombre)}): <strong>${detalleCant}</strong> → ${detallePrecio}</div>`;
         })
         .join('');
 
@@ -1563,7 +1931,7 @@ function actualizarPreviewFormula() {
         <div class="preview-seccion">
           <div class="preview-seccion-titulo">${escapeHtml(tituloSeccionTexto(sec, 'Desglose '))}</div>
           ${filas}
-          <div class="preview-seccion-total">${escapeHtml(tituloSeccionTexto(sec, 'Total '))}: ${money(sec.total)}</div>
+          <div class="preview-seccion-total">${escapeHtml(tituloSeccionTexto(sec, 'Total '))}: ${money(sec.total)} <span class="medida-sub">(exacto: ${money(sec.totalExacto)})</span></div>
         </div>`;
     })
     .join('');
@@ -1571,7 +1939,8 @@ function actualizarPreviewFormula() {
   salida.innerHTML = `
     ${bloquesHtml}
     <div style="margin-top:0.6rem;padding-top:0.5rem;border-top:1px solid #e5e7eb;">
-      <strong>TOTAL MATERIALES: ${money(res.total)}</strong>
+      <div><strong>TOTAL CON LAM: ${money(res.total)}</strong> <span class="medida-sub">(Exacto: ${money(res.totalExacto)})</span></div>
+      <div><strong>TOTAL SIN LAM: ${money(res.totalSinLam)}</strong> <span class="medida-sub">(Exacto: ${money(res.totalSinLamExacto)})</span></div>
     </div>`;
 }
 
@@ -1585,7 +1954,8 @@ configurarInputEntero(document.getElementById('test-puertas'), actualizarPreview
 function limpiarFormFormula() {
   document.getElementById('formula-id').value = '';
   document.getElementById('form-formula').reset();
-  document.getElementById('titulo-form-formula').textContent = 'Crear nueva ventana';
+  document.getElementById('formula-categoria').value = categoriaAdmin;
+  actualizarTextosAdminCategoria();
   renderSelectoresLamina();
   actualizarPreviewFormula();
 }
@@ -1595,40 +1965,49 @@ document.getElementById('btn-limpiar-formula').addEventListener('click', limpiar
 document.getElementById('form-formula').addEventListener('submit', async e => {
   e.preventDefault();
   const id = document.getElementById('formula-id').value;
+  const categoria = document.getElementById('formula-categoria').value || 'ventanas';
+  const cfg = configCat(categoria);
   const nombre = document.getElementById('formula-nombre').value.trim();
   const formula_texto = document.getElementById('formula-texto').value.trim();
   const cp = leerEnteroPuertas('test-puertas');
   const colorSel = document.getElementById('test-color')?.value || 'blanco';
   const laminaTest = obtenerLaminaPorId(document.getElementById('test-lamina')?.value);
 
-  const prueba = calcularDesdeTexto(formula_texto, 100, 100, {
+  const prueba = cfg.calcular(formula_texto, 100, 100, {
     cp,
     colorSel,
     laminaSel: laminaTest
   });
   if (prueba.error) return toast(prueba.error);
 
-  const payload = { nombre, formula_texto };
+  const payload = { nombre, formula_texto, categoria };
   const query = id
     ? db.from('plantillas_calculo').update(payload).eq('id', Number(id))
     : db.from('plantillas_calculo').insert(payload);
 
   const { error } = await query;
-  if (error) return toast('Error guardando ventana: ' + error.message);
+  if (error) return toast('Error guardando: ' + error.message);
 
-  toast(id ? 'Ventana actualizada' : 'Ventana creada');
+  toast(id ? `${cfg.singular.charAt(0).toUpperCase() + cfg.singular.slice(1)} actualizada` : `${cfg.singular.charAt(0).toUpperCase() + cfg.singular.slice(1)} creada`);
+  categoriaAdmin = categoria;
+  document.querySelectorAll('#admin-cat-tabs .cat-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.adminCat === categoriaAdmin);
+  });
   limpiarFormFormula();
   await cargarTodo();
 });
 
 function renderListaVentanasAdmin() {
   const ul = document.getElementById('lista-ventanas-admin');
-  if (!plantillasCache.length) {
-    ul.innerHTML = '<li class="hint">No hay ventanas guardadas todavía.</li>';
+  const cfg = configCat(categoriaAdmin);
+  const listaCat = plantillasDeCategoria(categoriaAdmin);
+
+  if (!listaCat.length) {
+    ul.innerHTML = `<li class="hint">No hay ${cfg.plural.toLowerCase()} guardadas todavía.</li>`;
     return;
   }
 
-  ul.innerHTML = plantillasCache
+  ul.innerHTML = listaCat
     .map(
       p => `
       <li>
@@ -1649,6 +2028,7 @@ function renderListaVentanasAdmin() {
       const p = plantillasCache.find(x => x.id === Number(btn.dataset.editP));
       if (!p) return;
       document.getElementById('formula-id').value = p.id;
+      document.getElementById('formula-categoria').value = categoriaDe(p);
       document.getElementById('formula-nombre').value = p.nombre;
       document.getElementById('formula-texto').value = p.formula_texto || '';
       document.getElementById('titulo-form-formula').textContent = `Editando: ${p.nombre}`;
@@ -1659,10 +2039,18 @@ function renderListaVentanasAdmin() {
 
   ul.querySelectorAll('[data-del-p]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      const { error } = await db.from('plantillas_calculo').delete().eq('id', Number(btn.dataset.delP));
+      const idDel = Number(btn.dataset.delP);
+      const { error } = await db.from('plantillas_calculo').delete().eq('id', idDel);
       if (error) return toast('Error: ' + error.message);
-      if (ventanaSeleccionada?.id === Number(btn.dataset.delP)) ventanaSeleccionada = null;
-      toast('Ventana eliminada');
+
+      Object.values(estadoPorCategoria).forEach(est => {
+        if (est.plantilla?.id === idDel) {
+          est.plantilla = null;
+          est.ultimaCotizacion = null;
+        }
+      });
+
+      toast('Eliminada');
       await cargarTodo();
     });
   });
@@ -1744,7 +2132,6 @@ document.getElementById('form-elemento').addEventListener('submit', async e => {
     longitud_total_cm
   };
 
-  // --- CREAR NUEVO MATERIAL ---
   if (!id) {
     const filas = tieneColor
       ? [
@@ -1762,7 +2149,6 @@ document.getElementById('form-elemento').addEventListener('submit', async e => {
     return;
   }
 
-  // --- EDITAR MATERIAL EXISTENTE ---
   if (!tieneColor) {
     const { error } = await db
       .from('elementos')
