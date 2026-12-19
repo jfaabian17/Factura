@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cotizador de Ventanas</title>
-  <link rel="stylesheet" href="css/ejemplo.css?v=10" />
+  <link rel="stylesheet" href="css/ejemplo.css?v=14" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -32,12 +32,29 @@
         <h2 id="titulo-ventana-activa">2. Ingresa las medidas (en cm)</h2>
         <div class="grid-2">
           <div class="field big-field">
-            <label for="in-ancho">Ancho (cm)</label>
-            <input id="in-ancho" type="number" step="0.01" min="0" placeholder="Ej: 120" />
+            <label for="in-ancho">Ancho — a (cm)</label>
+            <input id="in-ancho" type="number" step="0.01" min="0" placeholder="Ej: 123" />
           </div>
           <div class="field big-field">
-            <label for="in-alto">Alto (cm)</label>
-            <input id="in-alto" type="number" step="0.01" min="0" placeholder="Ej: 80" />
+            <label for="in-alto">Alto — h (cm)</label>
+            <input id="in-alto" type="number" step="0.01" min="0" placeholder="Ej: 145" />
+          </div>
+          <div class="field big-field">
+            <label for="in-puertas">Cantidad de puertas — cp</label>
+            <input id="in-puertas" type="number" step="1" min="1" value="2" inputmode="numeric" placeholder="Ej: 2" />
+          </div>
+          <div class="field big-field">
+            <label for="in-color">Color — tp</label>
+            <select id="in-color">
+              <option value="blanco">Blanco</option>
+              <option value="negro">Negro</option>
+            </select>
+          </div>
+          <div class="field big-field">
+            <label for="in-lamina">Lámina — lam</label>
+            <select id="in-lamina">
+              <option value="">Sin láminas creadas (cm²)</option>
+            </select>
           </div>
         </div>
       </div>
@@ -116,6 +133,7 @@
             <thead>
               <tr>
                 <th>Nombre</th>
+                <th>Color</th>
                 <th>Precio</th>
               </tr>
             </thead>
@@ -144,7 +162,7 @@
             <input type="hidden" id="formula-id" />
             <div class="field">
               <label for="formula-nombre">Nombre de la ventana</label>
-              <input id="formula-nombre" type="text" placeholder="Ej: Ventana 414" required />
+              <input id="formula-nombre" type="text" placeholder="Ej: ventana 5020" required />
             </div>
 
             <div class="field">
@@ -153,10 +171,10 @@
             </div>
 
             <div class="field">
-              <label for="formula-texto">Fórmula (agrupa con Nombre { ... }, 1 material por línea)</label>
-              <textarea id="formula-texto" rows="9" placeholder="Marco {&#10;  div1 * alto * 2&#10;  div2 * ancho&#10;}&#10;&#10;Puerta {&#10;  div1 * alto * 4&#10;  rodachina * 4&#10;}" required></textarea>
+              <label for="formula-texto">Fórmula (agrupa con Nombre { ... } y opcionalmente multiplica al cerrar: } cp)</label>
+              <textarea id="formula-texto" rows="10" placeholder="Marco {&#10;  div1 * h * 2&#10;  div2 * a&#10;}&#10;&#10;Puerta {&#10;  tr * h * 2&#10;  lam * (a / cp) * h&#10;  rodachina * 2&#10;} cp" required></textarea>
               <small class="hint">
-                Usa <code>Nombre { ... }</code> para separar bloques (ej: <code>Marco</code>, <code>Puerta</code> o cualquier nombre). Dentro usa <code>ancho</code>, <code>alto</code> y <strong>1 material</strong> por línea.
+                Variables: <code>a</code> (ancho), <code>h</code> (alto), <code>cp</code> (cantidad de puertas) y <code>lam</code> (lámina escogida). Si pones un número o variable justo después de <code>}</code> (ej: <code>} 3</code> o <code>} cp</code>), multiplica todo ese bloque.
               </small>
             </div>
 
@@ -165,8 +183,20 @@
               <div class="preview-head">
                 <strong>Prueba en vivo</strong>
                 <div class="preview-inputs">
-                  <label>Ancho: <input id="test-ancho" type="number" value="120" /></label>
-                  <label>Alto: <input id="test-alto" type="number" value="80" /></label>
+                  <label>a: <input id="test-ancho" type="number" value="123" /></label>
+                  <label>h: <input id="test-alto" type="number" value="145" /></label>
+                  <label>cp: <input id="test-puertas" type="number" step="1" min="1" value="2" /></label>
+                  <label>tp:
+                    <select id="test-color">
+                      <option value="blanco">Blanco</option>
+                      <option value="negro">Negro</option>
+                    </select>
+                  </label>
+                  <label>lam:
+                    <select id="test-lamina">
+                      <option value="">Sin láminas</option>
+                    </select>
+                  </label>
                 </div>
               </div>
               <div id="preview-salida" class="hint">Escribe tu fórmula para ver el cálculo en vivo.</div>
@@ -192,13 +222,21 @@
 
           <form id="form-elemento" class="grid-2">
             <input type="hidden" id="el-id" />
+            <input type="hidden" id="el-color-actual" />
             <div class="field">
               <label for="el-codigo">Código para fórmulas (sin espacios)</label>
-              <input id="el-codigo" type="text" placeholder="Ej: div1" required />
+              <input id="el-codigo" type="text" placeholder="Ej: tr o vidrio4" required />
             </div>
             <div class="field">
               <label for="el-nombre">Nombre visible (para tus padres)</label>
-              <input id="el-nombre" type="text" placeholder="Ej: Palo vertical 414" required />
+              <input id="el-nombre" type="text" placeholder="Ej: Traslape 5020" required />
+            </div>
+            <div class="field">
+              <label for="el-tiene-color">¿Tiene color (Blanco / Negro)?</label>
+              <select id="el-tiene-color">
+                <option value="no">No (Unicolor)</option>
+                <option value="si">Sí (Crea Blanco y Negro)</option>
+              </select>
             </div>
             <div class="field">
               <label for="el-precio">Precio</label>
@@ -208,12 +246,14 @@
               <label for="el-modo">Se calcula por:</label>
               <select id="el-modo">
                 <option value="cm">Centímetros (tramo / rollo)</option>
+                <option value="cm2">Lámina / Centímetros cuadrados (cm² · cada 10 cm)</option>
                 <option value="und">Unidades (pieza individual)</option>
               </select>
             </div>
             <div class="field" id="wrap-longitud">
-              <label for="el-longitud">Longitud del tramo (en cm)</label>
-              <input id="el-longitud" type="number" step="0.01" value="600" placeholder="Ej: 600" />
+              <label id="label-longitud" for="el-longitud">Longitud del tramo (en cm)</label>
+              <input id="el-longitud" type="number" step="0.01" min="1" value="600" placeholder="Ej: 600" />
+              <small id="hint-longitud" class="hint hidden">100 × 100 cm = 10000 cm². Aparecerá automáticamente en la lista de láminas (lam).</small>
             </div>
             <div class="field align-end">
               <button type="submit" class="btn-primary">Guardar material</button>
@@ -229,6 +269,7 @@
                 <tr>
                   <th>Código</th>
                   <th>Nombre</th>
+                  <th>Color</th>
                   <th>Precio</th>
                   <th>Valor base</th>
                   <th>Acciones</th>
@@ -284,6 +325,6 @@
   <section id="factura-imprimible" class="print-only"></section>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="js/ejemplo.js?v=10"></script>
+  <script src="js/ejemplo.js?v=14"></script>
 </body>
-</html> 
+</html>
