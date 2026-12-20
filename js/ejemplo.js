@@ -239,7 +239,7 @@ function subir10(val) {
 function redondearCm50(cm) {
   const n = Number(cm);
   if (!Number.isFinite(n) || n <= 0) return 0;
-  return Math.ceil(Number(((n + 10) / 50).toFixed(6))) * 50;
+  return Math.ceil(Number(((n + 25) / 50).toFixed(6))) * 50;
 }
 
 function formatearDimensionesCm2(lados, cm2) {
